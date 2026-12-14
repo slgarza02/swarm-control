@@ -24,7 +24,15 @@ from pathlib import Path
 import httpx
 
 from .dependencies import TASK_ID, analyze_dependencies
-from .pilot_budget import INPUT_RATE, MODEL, OUTPUT_RATE, PRICE_MARGIN, money, usd
+from .pilot_budget import (
+    INPUT_RATE,
+    MAX_TASKS,
+    MODEL,
+    OUTPUT_RATE,
+    PRICE_MARGIN,
+    money,
+    usd,
+)
 from .planning_context import (
     MAX_CONTEXT_BYTES,
     audit,
@@ -277,7 +285,7 @@ class Planner:
         choices = inspected.get("language_suggestions", [])
         suggestions = choices[0] if choices else {}
         # Six JSON bytes per goal byte also bounds escaped control/Unicode input.
-        inputs, bound = self._bound(self._body(context, "\x01" * MAX_GOAL_BYTES, 100, 100))
+        inputs, bound = self._bound(self._body(context, "\x01" * MAX_GOAL_BYTES, MAX_TASKS, MAX_TASKS))
         return {"schema_version": 1, "path": context["path"], "project_id": project_id,
                 "repository": context["repository"], "base_sha": context["base_sha"],
                 "context_binding": digest({"source": context["source_binding"], "context": context["excerpts"]}),
@@ -424,8 +432,8 @@ class Planner:
     def generate(self, path, goal, context_binding, max_tasks, workers, plan_budget_usd, project_id=None):
         _text(goal, MAX_GOAL_BYTES)
         require(self.connections.redact(goal) == goal, "Remove credential-looking content from the project goal.", "planning_unsafe_goal")
-        require(type(max_tasks) is int and 1 <= max_tasks <= 100 and type(workers) is int and 1 <= workers <= 100,
-                "Choose 1–100 tasks and 1–100 concurrent workers.", "planning_invalid_limits")
+        require(type(max_tasks) is int and 1 <= max_tasks <= MAX_TASKS and type(workers) is int and 1 <= workers <= MAX_TASKS,
+                f"Choose 1–{MAX_TASKS} tasks and 1–{MAX_TASKS} concurrent workers.", "planning_invalid_limits")
         ready = self._readiness()
         require(ready["local_model_key_configured"], "Save an OpenAI key in Settings before generating a plan.", "planning_key_required")
         require(ready["github_verified"], "Verify the intended GitHub account in Settings before generating a plan.", "planning_github_required")

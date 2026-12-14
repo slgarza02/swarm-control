@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import budget_policy, budget_reporting, modal_runner
-from .pilot_budget import MAX_TTL_SECONDS
+from .pilot_budget import MAX_BUDGET_USD, MAX_TTL_SECONDS
 from .pilot_integrate import green_checks
 from .pilot_state import verify_github_tasks
 from .project import load_project
@@ -28,11 +28,11 @@ def model_cents(value):
     """An inspection amount is a proposal, never spend authorization."""
     try:
         amount = Decimal(str(value)) * 100
-        if not amount.is_finite() or amount != amount.to_integral_value() or not 0 < amount <= 18000:
+        if not amount.is_finite() or amount != amount.to_integral_value() or not 0 < amount <= MAX_BUDGET_USD * 100:
             raise ValueError
         return int(amount)
     except (InvalidOperation, ValueError):
-        raise ValueError("model budget must be positive whole USD cents, at most USD180") from None
+        raise ValueError(f"model budget must be positive whole USD cents, at most USD{MAX_BUDGET_USD}") from None
 
 
 def _git(project, *args):
@@ -157,8 +157,8 @@ def build_preflight(project, task_ids, *, workers=1, synchronized=False, base=No
     from .context_packet import build_context_readiness
     from .workload import analyze_project, effective_tasks, preparation_blockers
 
-    if require_parallel is None and workers == 100:
-        require_parallel = 100
+    if require_parallel is None and workers >= 100:
+        require_parallel = workers
     if require_parallel is not None and (type(require_parallel) is not int
             or not 1 <= require_parallel <= workers):
         raise ValueError("Required parallelism must be within the selected worker count")
@@ -268,7 +268,10 @@ def build_preflight(project, task_ids, *, workers=1, synchronized=False, base=No
             "worker_caps": {"cpu_per_worker": 2, "memory_mib_per_worker": 2048,
                             "total_cpu": 2 * active_workers,
                             "total_memory_mib": 2048 * active_workers},
-            "gateway_request": {"cpu": 0.25, "memory_mib": 256},
+            "gateway_request": {
+                "cpu": 1.0 if project.gateway_concurrency > 100 else 0.25,
+                "memory_mib": 1024 if project.gateway_concurrency > 100 else 256,
+            },
             "logical_container_inventory": {
                 "workers": active_workers, "gateway": 1, "minimum_count": active_workers + 1,
                 "recommended_with_one_admin_helper": active_workers + 2,

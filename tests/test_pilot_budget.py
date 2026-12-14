@@ -151,7 +151,7 @@ class BudgetTests(unittest.TestCase):
             "Infinity",
             -1,
             0,
-            180.01,
+            1800.01,
             "1.001",
             [],
             "secret",
@@ -161,6 +161,7 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(money("18.00"), 18_000_000)
         self.assertEqual(money(0.25), 250_000)
         self.assertEqual(money("180.00"), 180_000_000)
+        self.assertEqual(money("1800.00"), 1_800_000_000)
 
     def test_tokens_random_hashed_and_absent_from_report(self):
         self.assertNotEqual(self.tokens["A"], self.tokens["B"])
@@ -173,7 +174,7 @@ class BudgetTests(unittest.TestCase):
                 token_hash(token)
 
     def test_invalid_run_inputs(self):
-        for tasks in (["A", "A"], [], [None], ["../x"], [str(i) for i in range(101)]):
+        for tasks in (["A", "A"], [], [None], ["../x"], [str(i) for i in range(1000)]):
             with self.assertRaises(PolicyError):
                 new_run("pilot", tasks, now=100)
         for ttl in (True, 59, 3601, -1):
@@ -466,13 +467,14 @@ class MemoryStore:
 
     async def get(self, key):
         await asyncio.sleep(0)
-        return copy.deepcopy(self.values.get(key))
+        value = self.values.get(key)
+        return None if value is None else json.loads(json.dumps(value))
 
     async def put(self, key, value, *, skip_if_exists=False):
         await asyncio.sleep(0)
         if skip_if_exists and key in self.values:
             return False
-        self.values[key] = copy.deepcopy(value)
+        self.values[key] = json.loads(json.dumps(value))
         if self.fail_write == key:
             raise OSError("ambiguous storage acknowledgement")
         return True
@@ -535,6 +537,39 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(task["completed"] == 1 for task in report["tasks"].values()))
         original = await replacement.status("pilot", 103)
         self.assertEqual(original["budget_usd"], 18)
+
+    async def test_999_concurrent_task_reservations_settle_once_within_budget(self):
+        task_ids = [f"T{index:03}" for index in range(999)]
+        run, _ = new_run("sync-999", task_ids, 1800, 1800, now=100)
+        for task_id in task_ids:
+            reservation = reserve(run, task_id, 1000, 100, now=101)
+            counted(run, task_id, reservation["id"], 100)
+            self.assertTrue(finish(run, task_id, reservation["id"], completed()))
+        self.assertEqual(
+            run_report(run, now=102)["committed_usd"],
+            round(999 * cost_micro(100, 20) / 1_000_000, 6),
+        )
+
+        created = await self.service.create("nine-nine-nine", task_ids, 1800, 1800, 100)
+        self.assertEqual(len(created["tokens"]), 999)
+        sample_ids = task_ids[::8]  # 125 tasks spanning T000..T992
+        pending = await asyncio.gather(*[
+            self.service.reserve("nine-nine-nine", task, 1000, 100, 101) for task in sample_ids
+        ])
+        report = await self.service.status("nine-nine-nine", 101)
+        self.assertEqual(len(report["tasks"]), 999)
+        self.assertEqual(report["reserved_usd"], round(len(sample_ids) * cost_micro(1000, 100) / 1_000_000, 6))
+
+        async def settle(task, reservation):
+            await self.service.record_count("nine-nine-nine", task, reservation["id"], 100, 102)
+            await self.service.finish("nine-nine-nine", task, reservation["id"], completed())
+
+        await asyncio.gather(*[settle(task, reservation) for task, reservation in zip(sample_ids, pending, strict=True)])
+        report = await BudgetService(self.store).status("nine-nine-nine", 103)
+        self.assertEqual(report["reserved_usd"], 0)
+        self.assertEqual(report["committed_usd"], round(len(sample_ids) * cost_micro(100, 20) / 1_000_000, 6))
+        self.assertLessEqual(report["maximum_charged_usd"], 1800)
+        self.assertEqual(sum(task["completed"] for task in report["tasks"].values()), len(sample_ids))
 
     async def test_restart_preserves_inflight_reservation(self):
         await self.service.reserve("pilot", "A", 1000, 100, 101)
@@ -1012,6 +1047,12 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         report = await service.status("http-hundred", time.time())
         self.assertEqual(report["reserved_usd"], 0)
         self.assertTrue(all(task["completed"] == 1 for task in report["tasks"].values()))
+        # Verify the web app accepts up to 999 upstream slots and rejects 1000.
+        app_999 = build_web_app(service, "fake", max_upstream_requests=999,
+                                transport=httpx.MockTransport(upstream))
+        self.assertIsNotNone(app_999)
+        with self.assertRaisesRegex(ValueError, "between 1 and 999"):
+            build_web_app(service, "fake", max_upstream_requests=1000)
 
     async def test_configured_100_capacity_admits_full_cohort_before_any_response_finishes(self):
         import httpx
@@ -1023,9 +1064,11 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(configured_gateway_concurrency(), 20)
-        for value in ("0", "101", "true", "1.5", "-1", "", "9" * 5000):
+        for value in ("0", "1000", "true", "1.5", "-1", "", "9" * 5000):
             with patch.dict(os.environ, {"SWARM_GATEWAY_CONCURRENCY": value}), self.assertRaisesRegex(ValueError, "SWARM_GATEWAY_CONCURRENCY"):
                 configured_gateway_concurrency()
+        with patch.dict(os.environ, {"SWARM_GATEWAY_CONCURRENCY": "999"}):
+            self.assertEqual(configured_gateway_concurrency(), 999)
         with patch.dict(os.environ, {"SWARM_GATEWAY_CONCURRENCY": "100"}):
             configured = configured_gateway_concurrency()
         self.assertEqual(configured, 100)
@@ -1067,6 +1110,12 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         report = await service.status("configured-hundred", time.time())
         self.assertEqual(report["reserved_usd"], 0)
         self.assertTrue(all(task["completed"] == 1 for task in report["tasks"].values()))
+        # Verify the web app accepts up to 999 upstream slots and rejects 1000.
+        app_999 = build_web_app(service, "fake", max_upstream_requests=999,
+                                transport=httpx.MockTransport(upstream))
+        self.assertIsNotNone(app_999)
+        with self.assertRaisesRegex(ValueError, "between 1 and 999"):
+            build_web_app(service, "fake", max_upstream_requests=1000)
 
     async def test_count_rate_limit_preserves_429_code_and_full_reservation(self):
         self.mode = "count_error"

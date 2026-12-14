@@ -186,14 +186,14 @@
         return;
       }
       const cap = data.limits?.max_workers;
-      if (!Number.isInteger(cap) || cap < 1 || cap > 100) throw new Error('CAPACITY');
+      if (!Number.isInteger(cap) || cap < 1 || cap > 999) throw new Error('CAPACITY');
       byId('run-options').disabled = false;
       byId('run-workers').max = String(cap); byId('run-workers').value = String(data.defaults?.workers || 1);
       byId('run-timeout').value = String(data.defaults?.timeout || 300); byId('run-base').value = data.defaults?.base || 'HEAD';
       byId('run-synchronized').checked = data.defaults?.synchronized === true; byId('run-overlap').checked = data.defaults?.allow_overlap === true;
       byId('run-context').value = data.defaults?.context_mode || 'full';
       setText('worker-limit', 'Repository policy: up to ' + cap + ' agents');
-      for (const count of [1, 2, 5, 10, 25, 50, 100]) {
+      for (const count of [1, 2, 5, 10, 25, 50, 100, 250, 500, 999]) {
         const button = node('button', '', String(count)); button.type = 'button'; button.disabled = count > cap; button.dataset.workers = String(count); button.setAttribute('aria-label', count + ' concurrent agent' + (count === 1 ? '' : 's')); button.setAttribute('aria-pressed', String(count === Number(byId('run-workers').value)));
         if (count > cap) button.title = 'Above this repository’s configured limit';
         button.addEventListener('click', () => {byId('run-workers').value = String(count); invalidatePreview(); updateBuilder();}); byId('worker-presets').append(button);
@@ -235,7 +235,7 @@
   function readOptions() {
     const budget = byId('run-budget').value, workers = Number(byId('run-workers').value), required = byId('run-required-parallel').value, idle = byId('run-no-progress').value;
     const rampStart = byId('run-ramp-start').value;
-    return {task_ids: [...state.selectedTasks], workers, timeout: Number(byId('run-timeout').value), base: byId('run-base').value.trim(), model_budget: budget === '' ? null : Number(budget), synchronized: byId('run-synchronized').checked, allow_overlap: byId('run-overlap').checked, context_mode: byId('run-context').value, require_parallel: required === '' ? (workers === 100 ? 100 : null) : Number(required), no_progress_timeout: idle === '' ? null : Number(idle), ramp_start: rampStart === '' ? null : Number(rampStart), ...(byId('run-label').value.trim() ? {label: byId('run-label').value.trim()} : {})};
+    return {task_ids: [...state.selectedTasks], workers, timeout: Number(byId('run-timeout').value), base: byId('run-base').value.trim(), model_budget: budget === '' ? null : Number(budget), synchronized: byId('run-synchronized').checked, allow_overlap: byId('run-overlap').checked, context_mode: byId('run-context').value, require_parallel: required === '' ? (workers >= 100 ? workers : null) : Number(required), no_progress_timeout: idle === '' ? null : Number(idle), ramp_start: rampStart === '' ? null : Number(rampStart), ...(byId('run-label').value.trim() ? {label: byId('run-label').value.trim()} : {})};
   }
 
   function validateOptions(options) {
@@ -251,7 +251,7 @@
     if (options.require_parallel !== null && (!Number.isInteger(options.require_parallel) || options.require_parallel < 1 || options.require_parallel > options.workers)) return 'The required independent frontier must be between 1 and the selected agent count.';
     if (options.no_progress_timeout !== null && (!Number.isInteger(options.no_progress_timeout) || options.no_progress_timeout < 30 || options.no_progress_timeout > options.timeout)) return 'Choose a no-progress stop from 30 seconds up to the coding time limit, or leave it empty for warnings.';
     if (!options.base || options.base.startsWith('-')) return 'Choose a valid source reference.';
-    if (options.model_budget !== null && (!finite(options.model_budget) || options.model_budget <= 0 || options.model_budget > 180 || Math.abs(options.model_budget * 100 - Math.round(options.model_budget * 100)) > 0.000001)) return 'Use a total model reservation between USD0.01 and USD180.00, in whole cents.';
+    if (options.model_budget !== null && (!finite(options.model_budget) || options.model_budget <= 0 || options.model_budget > 1800 || Math.abs(options.model_budget * 100 - Math.round(options.model_budget * 100)) > 0.000001)) return 'Use a total model reservation between USD0.01 and USD1800.00, in whole cents.';
     if (options.context_mode === 'task' && state.context.tasks.some((task) => options.task_ids.includes(task.id) && !task.has_task_context)) return 'Every selected task needs a repository-provided packet to use task context.';
     return null;
   }
@@ -445,7 +445,7 @@
         for (const text of ['Task', 'Outcome', 'Last phase', 'Source changes', 'Observed stop']) {const cell = node('th', '', text); cell.scope = 'col'; tr.append(cell);} head.append(tr);
         const reasons = {child_exited: 'Agent process exited', coding_deadline_reached: 'Coding limit reached', configured_no_source_progress: 'Configured source-progress stop', supervisor_interrupted: 'Supervisor interrupted', spawn_failed: 'Could not start agent'};
         const holds = {operations_hold: 'Operations hold', rollout_validation_hold: 'Wave validation threshold missed', rollout_gateway_window_hold: 'Insufficient gateway time for next wave', gateway_window_hold: 'Insufficient gateway time for queued task'};
-        for (const task of reported.task_observations.slice(0, 100)) {const row = node('tr'); row.append(node('td', 'mono', task.task_id), node('td', '', outcomeLabels[task.status] || 'Unknown'), node('td', '', phaseLabels[task.phase] || 'Not observed'), node('td', '', finite(task.source_change_count) ? number(task.source_change_count) : 'Not observed'), node('td', '', (holds[task.dispatch_hold_reason] || reasons[task.terminal_reason] || 'Unknown') + (task.recovered_candidate_available ? ' · Recovery candidate needs review' : ''))); body.append(row);}
+        for (const task of reported.task_observations.slice(0, 999)) {const row = node('tr'); row.append(node('td', 'mono', task.task_id), node('td', '', outcomeLabels[task.status] || 'Unknown'), node('td', '', phaseLabels[task.phase] || 'Not observed'), node('td', '', finite(task.source_change_count) ? number(task.source_change_count) : 'Not observed'), node('td', '', (holds[task.dispatch_hold_reason] || reasons[task.terminal_reason] || 'Unknown') + (task.recovered_candidate_available ? ' · Recovery candidate needs review' : ''))); body.append(row);}
         table.append(head, body); scroll.append(table); details.append(scroll); progress.append(details);
       }
       progress.append(node('p', 'field-help', 'These are the last local worker reports. Phase counts are not active machines, continuous useful activity or accepted deliveries. Unobserved work remains unknown.')); target.append(progress);
@@ -797,7 +797,7 @@
   byId('save-run-button').addEventListener('click', () => prepareRun(true));
   byId('run-task-search').addEventListener('input', renderTaskChoices);
   byId('select-matching-run-tasks').addEventListener('click', () => {
-    const query = byId('run-task-search').value.trim().toLocaleLowerCase('en-US'), cap = state.context?.limits?.max_tasks || state.context?.limits?.max_workers || 100;
+    const query = byId('run-task-search').value.trim().toLocaleLowerCase('en-US'), cap = state.context?.limits?.max_tasks || state.context?.limits?.max_workers || 999;
     const matches = (state.context?.tasks || []).filter((task) => task.status === 'ready' && [task.id, task.title].join(' ').toLocaleLowerCase('en-US').includes(query));
     state.selectedTasks = new Set(matches.slice(0, cap).map((task) => task.id).sort()); invalidatePreview(); renderTaskChoices(); updateBuilder(); announce(number(state.selectedTasks.size) + ' matching ready task definitions selected. Check the plan to inspect their dependencies.');
   });

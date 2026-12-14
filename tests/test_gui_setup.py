@@ -74,7 +74,7 @@ class SetupHTTPTests(unittest.TestCase):
         code, result = self.request("GET", "/api/setup")
         self.assertEqual(code, 200)
         self.assertIn("environment.configure", result["capabilities"]["actions"])
-        self.assertEqual(result["capabilities"]["worker_capacity"], 100)
+        self.assertEqual(result["capabilities"]["worker_capacity"], 999)
         with patch.object(self.server.onboarding, "perform") as perform:
             self.assertEqual(self.request("POST", "/api/setup/action", self.body(), {"X-Swarm-CSRF": "invalid"})[0], 403)
             self.assertEqual(self.request("POST", "/api/setup/action", self.body(), {"Origin": "https://foreign.invalid"})[0], 403)

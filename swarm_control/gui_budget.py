@@ -5,6 +5,7 @@ import json
 import secrets
 
 from . import budget_policy
+from .pilot_budget import MAX_TASKS
 from .project import load_project
 from .setup_common import SetupError, private_json, require
 from .setup_common import project_path as _path
@@ -14,8 +15,8 @@ def configure_budget(repository, path, model_limit_cents, infra_limit_cents,
                      max_live_agents, live_enabled=False, *, directory):
     require(all(type(value) is int and 0 <= value <= 1_000_000
                 for value in (model_limit_cents, infra_limit_cents)), "Enter whole-cent cumulative allowances.")
-    require(type(max_live_agents) is int and 1 <= max_live_agents <= 100,
-            "The repository worker capacity must be between 1 and 100.")
+    require(type(max_live_agents) is int and 1 <= max_live_agents <= MAX_TASKS,
+            f"The repository worker capacity must be between 1 and {MAX_TASKS}.")
     require(type(live_enabled) is bool)
     require(not live_enabled or min(model_limit_cents, infra_limit_cents) > 0,
             "Enabling execution requires positive model and infrastructure allowances.")

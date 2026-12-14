@@ -1,12 +1,14 @@
 """Shared rules for checkpointed worker rollouts and offline rehearsals."""
 
+from .pilot_budget import MAX_TASKS
+
 MINIMUM_VALIDATED_PERCENT = 80
 
 
 def rollout_waves(task_count: int, workers: int, ramp_start: int) -> list[int]:
     """Partition the selected tasks into successively larger bounded waves."""
-    if type(workers) is not int or not 1 <= workers <= 100:
-        raise ValueError("workers must be between 1 and 100")
+    if type(workers) is not int or not 1 <= workers <= MAX_TASKS:
+        raise ValueError(f"workers must be between 1 and {MAX_TASKS}")
     if type(ramp_start) is not int or not 1 <= ramp_start < min(workers, task_count):
         raise ValueError("--ramp-start must be at least 1 and below both workers and selected tasks")
     remaining = task_count

@@ -119,13 +119,13 @@ class WorkspaceTests(unittest.TestCase):
         self.register()
         before = self.path.read_bytes()
         for change in ({"workers": 0}, {"workers": 2}, {"workers": True}, {"workers": 1.5},
-                       {"workers": 101}, {"timeout": 29}, {"timeout": 1801},
+                       {"workers": 1000}, {"timeout": 29}, {"timeout": 1801},
                        {"task_ids": []}, {"task_ids": ["A1", "A1"]},
                        {"task_ids": ["../../credential"]}, {"execute": True},
                        {"base": "HEAD; command"}, {"base": "--help"},
                        {"model_budget": "NaN"}, {"model_budget": 0.001},
                        {"model_budget": "1e999999999"}, {"model_budget": "9" * 65},
-                       {"model_budget": True}, {"model_budget": 180.01},
+                       {"model_budget": True}, {"model_budget": 1800.01},
                        {"context_mode": []}, {"allow_overlap": "false"}, {"ramp_start": 1}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.workspace.prepare_run("target", {**self.options, **change})
@@ -535,6 +535,45 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(workspace.runs_main(), 0)
             self.assertEqual(json.loads(out.getvalue())["workers"], 1)
         self.assertFalse((self.target.root / ".swarm/control.sqlite3").exists())
+
+    def test_999_task_draft_large_plan_batch_and_public_outcome_counts(self):
+        self.target.path.write_text(self.target.path.read_text().replace(
+            "[budget]", "[runtime]\ngateway_concurrency = 999\n[budget]\nmax_live_agents = 999",
+        ))
+        template = json.loads((self.target.tasks_dir / "A1.json").read_text())
+        task_ids = [f"T{index:03}" for index in range(1, 1000)]
+        for index, task_id in enumerate(task_ids, 1):
+            (self.target.tasks_dir / f"{task_id}.json").write_text(json.dumps({
+                **template, "id": task_id, "issue": index + 10, "ownership": [f"src/{task_id}.py"],
+            }))
+        self.git("add", ".")
+        self.git("commit", "-qm", "add 999 independent tasks")
+        self.register()
+        draft = self.workspace.prepare_run("target", {
+            "task_ids": task_ids, "workers": 999, "synchronized": True, "model_budget": 1800,
+        }, save=True)
+        self.assertEqual(draft["workers"], 999)
+        self.assertEqual(draft["require_parallel"], 999)
+        self.assertTrue(draft["preflight"]["local_workload_ready"])
+
+        # Simulate a >256 KiB batch plan.json and 999 validated outcomes.
+        batch = self.target.root / ".swarm" / "modal-runs" / "batch-999test"
+        batch.mkdir(parents=True)
+        plan_payload = {
+            "run_id": draft["id"],
+            "repository": self.target.repository,
+            "base_sha": draft["base_sha"],
+            "tasks": task_ids,
+            "padding": "x" * 300_000,
+        }
+        (batch / "plan.json").write_text(json.dumps(plan_payload))
+        self.assertGreater((batch / "plan.json").stat().st_size, 256 * 1024)
+        registered = self.workspace._project(self.workspace._read(), "target")
+        stored_run = self.workspace._run(registered, draft["id"])
+        self.assertEqual(self.workspace._batch(self.target, stored_run), batch)
+        stored_run["attempt"] = {"worker_outcomes": {"validated": 999}}
+        public_run = self.workspace._public_run(registered, stored_run, workspace_path=self.path)
+        self.assertEqual(public_run["worker_outcomes"]["validated"], 999)
 
 
 if __name__ == "__main__":

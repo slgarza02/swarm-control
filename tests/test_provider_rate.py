@@ -50,7 +50,7 @@ class RatePolicyTests(unittest.TestCase):
         for wait in (0, -1, 301, float("inf"), float("nan"), True):
             with self.subTest(wait=wait), self.assertRaises(ValueError):
                 ProviderRatePolicy(100, 10, max_wait_seconds=wait)
-        for size in (0, 101, True):
+        for size in (0, 1000, True):
             with self.subTest(size=size), self.assertRaises(ValueError):
                 ProviderRatePolicy(100, 10, max_waiters=size)
 
@@ -227,3 +227,27 @@ class ProviderRateTests(unittest.IsolatedAsyncioTestCase):
             self.assertLessEqual(sum(event[1] for event in rolling), 800_000)
             self.assertLessEqual(len(rolling), 4000)
         self.assertEqual(max(event[0] for event in events), 240)
+
+    async def test_999_weighted_sessions_stay_inside_every_rolling_minute(self):
+        rate = self.limiter(tokens=8_000_000, requests=40_000)
+        events = []
+
+        async def session(index):
+            deadline = rate.deadline()
+            await rate.acquire(tokens=0, deadline=deadline)
+            events.append((self.clock(), 0, index, "count"))
+            await rate.acquire(tokens=36_864, deadline=deadline)
+            events.append((self.clock(), 36_864, index, "inference"))
+
+        workers = [asyncio.create_task(session(index)) for index in range(999)]
+        await settle()
+        for _ in range(4):
+            self.clock.advance(60)
+            await settle()
+        await asyncio.gather(*workers)
+        self.assertEqual(len(events), 1998)
+        self.assertEqual(len([event for event in events if event[3] == "inference"]), 999)
+        for at, *_ in events:
+            rolling = [event for event in events if at - 60 < event[0] <= at]
+            self.assertLessEqual(sum(event[1] for event in rolling), 8_000_000)
+            self.assertLessEqual(len(rolling), 40_000)

@@ -203,7 +203,7 @@ class ScalingTests(unittest.TestCase):
                 self.assertEqual(result["target_workers"], 3)
 
     def test_cap_and_nonfinite_agent_inputs_are_strict(self):
-        for value in [True, 0, 101]:
+        for value in [True, 0, 1000]:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 scaling_advice({}, maximum_workers=value)
         stats = self.stats()

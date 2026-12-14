@@ -41,7 +41,7 @@ to rehearse a local commit when the configured ref is unavailable.
 [Dependency analysis](DEPENDENCIES.md)
 
 The defaults compare 25, 50 and 100 slots, with five agents in the first ramp
-wave. `--workers` accepts up to ten distinct limits from 2 to 100. A simulated
+wave. `--workers` accepts up to ten distinct limits from 2 to 999 (and `--synthetic-tasks` accepts 2 to 999). A simulated
 limit may exceed the reported project cap. Choose an initial wave smaller than
 the smallest tested limit and the task count. `--preset` selects `healthy`,
 `worker-fault`, `provider-constrained` or `review-constrained`. Add `--trace` to
@@ -89,8 +89,8 @@ progress without increasing delivery rate in the modeled workload.
 ### Model your own scenario
 
 Pass `--scenario /path/to/scenario.json` in place of a preset. Omitted settings
-use `healthy` defaults. The JSON object can be up to 256 KiB. Each lane count is
-an integer from 1 to 100. Task overrides use the exact IDs selected in the
+use `healthy` defaults (at least 100 slots, or the cohort size up to 999). The JSON object can be up to 256 KiB. Each lane count is
+an integer from 1 to 999. Task overrides use the exact IDs selected in the
 manifest or generated synthetic IDs such as `T001` and `T100`. In this scenario
 review can start during the run, and the first task needs repair.
 

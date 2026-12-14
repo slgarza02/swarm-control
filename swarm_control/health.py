@@ -5,6 +5,8 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from .pilot_budget import MAX_TASKS
+
 FAILURES = frozenset(
     {
         "recovery_failure",
@@ -189,8 +191,8 @@ def scaling_advice(stats, *, maximum_workers):
     Statistics must be matched, explicitly measured windows; queue pressure or
     any recent failure holds growth. Heartbeats/VM counts are not agent-hours.
     """
-    if not _integer(maximum_workers, 1, 100):
-        raise ValueError("maximum_workers must be an integer from1 to100")
+    if not _integer(maximum_workers, 1, MAX_TASKS):
+        raise ValueError(f"maximum_workers must be an integer from 1 to {MAX_TASKS}")
     result = {
         "hold": True,
         "target_workers": None,

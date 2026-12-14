@@ -30,7 +30,7 @@
     el('planner-goal').setCustomValidity(goalBytes>4096?'Use a shorter goal (up to 4096 UTF-8 bytes).':'');
     const max = Number(el('planner-task-limit').value), workers = Number(el('planner-workers').value);
     const formReady = Boolean(inspected && ready.local_model_key_configured && ready.github_verified && ready.github_credential_captured
-      && el('planner-goal').value.trim() && goalBytes<=4096 && workers >= 1 && workers <= max && max <= 100
+      && el('planner-goal').value.trim() && goalBytes<=4096 && workers >= 1 && workers <= max && max <= 999
       && Number(el('planner-budget').value) >= inspected.call_cost_bound_usd && el('planner-generate-confirm').checked);
     for (const id of ['planner-goal', 'planner-task-limit', 'planner-workers', 'planner-budget', 'planner-generate-confirm', 'planner-apply-confirm']) el(id).disabled = state.busy;
     el('planner-inspect').disabled = state.busy || setup.busy || !state.source || !setup.available;

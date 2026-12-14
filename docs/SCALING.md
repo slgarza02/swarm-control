@@ -41,14 +41,14 @@ provider capacity or spending authority. See [dependency analysis](DEPENDENCIES.
 
 | Control | Behavior |
 | --- | --- |
-| Cohort admission | `budget.max_live_agents` accepts 1–100; parser/manual initialization defaults to ten, while a new AI-prepared profile uses reviewed desired concurrency; disabled/funding gates still apply |
+| Cohort admission | `budget.max_live_agents` accepts 1–999; parser/manual initialization defaults to ten, while a new AI-prepared profile uses reviewed desired concurrency; disabled/funding gates still apply |
 | Dispatch | At most the requested number of submitted workers; completion checkpoints happen before replacement submissions |
 | Progressive rollout | Optional bounded waves, with at least 80% validated in the preceding wave and enough remaining gateway lifetime before more dispatch |
 | Shared ownership | `--allow-overlap` on `plan`/`run` records overlapping pairs; each worker still edits only its declared paths |
 | Integration | Strict application first; opted-in candidates can use three-way application, full combined validation and an additional applied-diff review hash |
 | Conflicts | Durable `needs_repair` receipt and cleaned partial application; no automatic repair or replacement spend |
-| Gateway capacity | One serving container, 120 HTTP inputs; configurable 1–100 provider slots, default 20, with at most 15 seconds of capacity waiting |
-| Provider pacing | Optional paired token/request rolling-minute permits, verified input plus maximum output weight, FIFO queue of at most 100 waiters and one shared 300-second deadline |
+| Gateway capacity | One serving container, up to 1,000 HTTP inputs (`max(120, concurrency + 20)`); configurable 1–999 provider slots, default 20, with at most 15 seconds of capacity waiting |
+| Provider pacing | Optional paired token/request rolling-minute permits, verified input plus maximum output weight, FIFO queue of up to 999 waiters and one shared 300-second deadline |
 | Coding duration | Default 300 seconds, configurable from 30 to 1800 seconds. Lifecycle `timeout + 900`. Fixed dispatch uses gateway TTL `max(1800, timeout + 900)`. Ramp uses a single 3600-second gateway window. |
 | Preparation inspection | Read-only `preflight`; optional GitHub GETs, separate source/admission/live blockers and no launch approval |
 | Useful-work observations | Worker-owned process supervision, source-change checkpoints and explicit observed stop reasons; no automatic paid retries |
@@ -145,7 +145,7 @@ comparative-efficiency gate.
 | 25 then 50 | Reviewed capacity profile, verified provider quota, assigned repair owners and authorized remaining budget | Meaningful overlap, combined correctness, failure recovery and measured delivery rates |
 | 100 | At least 100 useful unblocked tasks, gateway capacity/quota for the cohort, auditable concurrency and a strong AFK comparison plan | At least 100 useful simultaneous sessions plus superior merged green PRs/hour and PRs/dollar |
 
-The gateway has a USD180 hard per-run model ceiling. Its administrative default
+The gateway has a USD1800 hard per-run model ceiling (supporting cohorts up to 999 tasks). Its administrative default
 remains USD18, and an existing project's durable policy may be much smaller. This
 does not authorize a new allowance or migrate one. The runner retains bounded
 timeouts, one local coordinator, explicit review and serialized publication/merge. A larger worker

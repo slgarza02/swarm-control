@@ -10,6 +10,7 @@ import modal
 from .pilot_budget import (
     COUNT_FIELDS,
     MAX_BODY_BYTES,
+    MAX_TASKS,
     BudgetService,
     PolicyError,
     SSEUsage,
@@ -26,8 +27,8 @@ from .request_metrics import RequestMetrics
 
 def configured_gateway_concurrency():
     value = os.environ.get("SWARM_GATEWAY_CONCURRENCY", "20")
-    if len(value) > 3 or not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 100:
-        raise ValueError("SWARM_GATEWAY_CONCURRENCY must be an integer between 1 and 100")
+    if len(value) > 3 or not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= MAX_TASKS:
+        raise ValueError(f"SWARM_GATEWAY_CONCURRENCY must be an integer between 1 and {MAX_TASKS}")
     return int(value)
 
 
@@ -80,7 +81,7 @@ class ModalStore:
         return await ledger.pop.aio(key, None)
 
 
-@app.function(image=image, timeout=60, cpu=0.125, memory=256)
+@app.function(image=image, timeout=180, cpu=0.125, memory=512)
 async def create_run(
     run_id: str,
     task_ids: list[str],
@@ -120,8 +121,8 @@ def build_web_app(
     from starlette.background import BackgroundTask
     from starlette.requests import ClientDisconnect
 
-    if type(max_upstream_requests) is not int or not 1 <= max_upstream_requests <= 100:
-        raise ValueError("max_upstream_requests must be between 1 and 100")
+    if type(max_upstream_requests) is not int or not 1 <= max_upstream_requests <= MAX_TASKS:
+        raise ValueError(f"max_upstream_requests must be between 1 and {MAX_TASKS}")
     if type(capacity_wait_seconds) not in (int, float) or not 0 < capacity_wait_seconds <= 15:
         raise ValueError("capacity_wait_seconds must be positive and at most 15")
     capacity = asyncio.BoundedSemaphore(max_upstream_requests)
@@ -436,10 +437,10 @@ def build_web_app(
     # Crashes/redeployments can still reset this process-local limiter.
     scaledown_window=90 if PROVIDER_RATE else 30,
     timeout=900,
-    cpu=0.25,
-    memory=256,
+    cpu=1.0 if MAX_UPSTREAM_REQUESTS > 100 else 0.25,
+    memory=1024 if MAX_UPSTREAM_REQUESTS > 100 else 256,
 )
-@modal.concurrent(max_inputs=120)
+@modal.concurrent(max_inputs=min(1000, max(120, MAX_UPSTREAM_REQUESTS + 20)))
 @modal.asgi_app()
 def gateway():
     return build_web_app(

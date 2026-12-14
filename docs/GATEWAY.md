@@ -2,7 +2,7 @@
 
 The worker gateway holds the OpenAI credential in the trusted Modal function.
 Each coding worker receives a random credential scoped to one task, one run,
-and an expiry. The hard limit is USD180 for a run of at most 100 tasks, divided
+and an expiry. The hard limit is USD1800 for a run of at most 999 tasks, divided
 equally between task credentials. `create_run` still defaults to USD18; the runner
 requires an explicit amount within the target's remaining durable allowance.
 Larger limits do not authorize spending or migrate existing budgets. Infrastructure
@@ -21,7 +21,7 @@ separate explicit actions.
 Use Modal 1.6.3 and Python 3.12. The deployment builds its pinned FastAPI/httpx
 image and references the project-configured Modal secret (`runtime.openai_secret`). Only `gateway`
 receives `CODEX_API_KEY`; the administrative functions have no model credential.
-`runtime.gateway_concurrency` (integer 1–100, default 20) is passed through
+`runtime.gateway_concurrency` (integer 1–999, default 20) is passed through
 `SWARM_GATEWAY_CONCURRENCY` into the deployed gateway image. Changing that setting
 requires redeployment and confirmation of actual upstream API capacity.
 Optional paired `runtime.gateway_tokens_per_minute` and
@@ -130,8 +130,9 @@ or silently retried. A task can have only one outstanding reservation.
 
 The durable Modal Dict is selected by `runtime.gateway_ledger`; preserve that
 identifier across deployment/migration. A single ASGI serving container
-accepts up to 120 HTTP inputs. A semaphore limits concurrent provider requests to
-the configured gateway capacity, default 20 and maximum 100. After authentication
+accepts up to `min(1000, max(120, concurrency + 20))` HTTP inputs (and scales to
+1 CPU / 1024 MiB memory above 100 slots). A semaphore limits concurrent provider requests to
+the configured gateway capacity, default 20 and maximum 999. After authentication
 and request validation, requests wait at most 15 seconds for a slot. Timeout returns
 `429 gateway_busy` with `Retry-After: 1` before a budget reservation or provider call.
 Accepted requests retain a slot through counting, generation and settlement/cleanup.
@@ -144,7 +145,7 @@ capacity in a rolling 60-second window. Token-count preflights acquire one RPM
 permit and inference acquires another RPM permit plus **provider-verified input
 tokens + maximum allowed output tokens**. A full request shares one 300-second
 monotonic deadline across both acquires, including the count call's elapsed time.
-The queue holds at most 100 waiters and enforces expiry before granting a permit.
+The queue holds at most 999 waiters and enforces expiry before granting a permit.
 An impossible single-request weight, full queue or expired wait returns a fixed
 429 error. Cancellation removes the waiting ticket so it cannot strand the queue.
 

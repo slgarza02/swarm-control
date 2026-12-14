@@ -23,6 +23,7 @@ def tasks(count):
 class RolloutTests(unittest.TestCase):
     def test_rollout_wave_sizes_and_validation_boundary(self):
         self.assertEqual(rollout_waves(100, 100, 5), [5, 10, 20, 40, 25])
+        self.assertEqual(rollout_waves(999, 999, 5), [5, 10, 20, 40, 80, 160, 320, 364])
         self.assertEqual(rollout_waves(17, 4, 3), [3, 4, 4, 4, 2])
         self.assertTrue(wave_passes(4, 5))
         self.assertFalse(wave_passes(3, 5))
@@ -227,3 +228,21 @@ class RolloutTests(unittest.TestCase):
                 runner.main()
             self.assertEqual(error.exception.code, 2)
             self.assertIn("--ramp-start is available for unsynchronized plan and run only", output.getvalue())
+
+    def test_dispatch_tasks_reaches_999_concurrent_workers(self):
+        from threading import Barrier
+
+        cohort = tasks(999)
+        rendezvous = Barrier(999)
+        checkpointed = []
+
+        def execute(task):
+            rendezvous.wait(timeout=15)
+            return {"task_id": task["id"], "status": "validated"}
+
+        reports = runner.dispatch_tasks(
+            cohort, 999, execute, lambda task, _report: checkpointed.append(task["id"]),
+        )
+        self.assertEqual(len(reports), 999)
+        self.assertTrue(all(report["status"] == "validated" for report in reports))
+        self.assertEqual(set(checkpointed), {task["id"] for task in cohort})

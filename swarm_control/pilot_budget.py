@@ -16,13 +16,13 @@ from contextlib import asynccontextmanager
 from decimal import Decimal, InvalidOperation
 
 MODEL = "gpt-6.1-sol"
-MAX_BUDGET_USD = 180
+MAX_BUDGET_USD = 1800
 MAX_BODY_BYTES = 200_000
 MAX_INPUT_TOKENS = 240_000  # Below the 272K long-context pricing threshold.
 MAX_OUTPUT_TOKENS = 4096
 MAX_REQUESTS = 60
 MAX_TTL_SECONDS = 3600
-MAX_TASKS = 100
+MAX_TASKS = 999
 # USD per million tokens, with a further 10% allowance. Cached inputs are
 # deliberately charged at the highest input/cache-write rate, not discounted.
 INPUT_RATE = Decimal("2.50")
@@ -642,8 +642,15 @@ class BudgetService:
         run["state"] = "initializing"
         if not await self.store.put("run:" + run_id, run, skip_if_exists=True):
             raise PolicyError("run_already_exists", 409)
-        for task_id, item in run["tasks"].items():
-            await self.store.put("auth:" + item["token_hash"], [run_id, task_id])
+        semaphore = asyncio.Semaphore(32)
+
+        async def store_auth(task_id, digest):
+            async with semaphore:
+                await self.store.put("auth:" + digest, [run_id, task_id])
+
+        await asyncio.gather(
+            *(store_auth(task_id, item["token_hash"]) for task_id, item in run["tasks"].items())
+        )
         run["state"] = "active"
         await self.store.put("run:" + run_id, run)
         return {**run_report(run, now=now), "tokens": tokens}

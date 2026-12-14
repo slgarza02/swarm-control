@@ -211,9 +211,10 @@ class PlanningTests(unittest.TestCase):
     def test_actual_gateway_capacity_must_attest_larger_cohorts(self):
         runner.verify_gateway_capacity({}, 20)
         runner.verify_gateway_capacity({"gateway_concurrency": 100}, 100)
+        runner.verify_gateway_capacity({"gateway_concurrency": 999}, 999)
         for admission in ({}, {"gateway_concurrency": 20}, {"gateway_concurrency": None},
                           {"gateway_concurrency": True}, {"gateway_concurrency": "100"},
-                          {"gateway_concurrency": 101}):
+                          {"gateway_concurrency": 1000}):
             with self.subTest(admission=admission), self.assertRaisesRegex(ValueError, "deployed gateway"):
                 runner.verify_gateway_capacity(admission, 100)
 

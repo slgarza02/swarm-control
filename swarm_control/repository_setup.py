@@ -23,10 +23,11 @@ from pathlib import Path
 from .dashboard_catalog import REPO, SECRET
 from .dependencies import TASK_ID, validate_task_resources
 from .modal_worker import acceptance_commands, acceptance_files, valid_path
+from .pilot_budget import MAX_TASKS
 
 MAX_BYTES = 1024 * 1024
 MAX_TASK_BYTES = 256 * 1024
-MAX_ISSUES = 100
+MAX_ISSUES = MAX_TASKS
 _LOCK = threading.RLock()
 _GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                 "-c", "core.attributesFile=/dev/null", "-c", "protocol.allow=never",
@@ -540,9 +541,9 @@ class RepositorySetup:
             _require(all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", value)
                          and not SECRET.search(value) for value in runtime.values()),
                      "invalid_runtime_name", "Use safe service and environment names, never credential values.")
-            _require(type(gateway_concurrency) is int and 1 <= gateway_concurrency <= 100
-                     and type(max_live_agents) is int and 1 <= max_live_agents <= 100,
-                     "invalid_capacity", "Worker and gateway capacities must be between 1 and 100.")
+            _require(type(gateway_concurrency) is int and 1 <= gateway_concurrency <= MAX_TASKS
+                     and type(max_live_agents) is int and 1 <= max_live_agents <= MAX_TASKS,
+                     "invalid_capacity", f"Worker and gateway capacities must be between 1 and {MAX_TASKS}.")
             _require(isinstance(image, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./:@-]*", image)
                      and not SECRET.search(image), "invalid_image", "Choose a container image reference without credentials.")
             required = required_checks or ["checks"]
@@ -582,7 +583,7 @@ class RepositorySetup:
         _require(isinstance(issue_numbers, list) and 1 <= len(issue_numbers) <= MAX_ISSUES
                  and all(type(number) is int and number > 0 for number in issue_numbers)
                  and len(set(issue_numbers)) == len(issue_numbers),
-                 "invalid_issue_selection", "Explicitly select 1–100 unique issue numbers.")
+                 "invalid_issue_selection", f"Explicitly select 1–{MAX_ISSUES} unique issue numbers.")
         drafts = []
         for number in issue_numbers:
             issue = self._issue(root, number)
@@ -644,8 +645,8 @@ class RepositorySetup:
                     elif key == "live_enabled":
                         valid = type(setting) is bool
                     else:
-                        maximum = 100 if key in {"gateway_concurrency", "max_live_agents"} else 1000000
-                        minimum = 1 if maximum == 100 else 0
+                        maximum = MAX_TASKS if key in {"gateway_concurrency", "max_live_agents"} else 1000000
+                        minimum = 1 if key in {"gateway_concurrency", "max_live_agents"} else 0
                         valid = type(setting) is int and minimum <= setting <= maximum
                     _require(valid, "invalid_profile_update", "A profile setting has an invalid type, value or credential-like content.")
                 value.setdefault(section, {}).update(settings)

@@ -93,3 +93,20 @@ class RehearsalTests(unittest.TestCase):
             with patch("sys.argv", args.copy()), self.assertRaisesRegex(SystemExit, "Dependency preparation"):
                 cli.main()
             self.assertFalse((project.root / ".swarm").exists())
+
+    def test_rehearse_999_synthetic_tasks_cli_reaches_peak_999(self):
+        args = ["swarm-control", "rehearse", "--synthetic-tasks", "999",
+                "--workers", "100", "500", "999", "--ramp-start", "5"]
+        output = io.StringIO()
+        with patch("sys.argv", args), redirect_stdout(output):
+            self.assertEqual(cli.main(), 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["task_count"], 999)
+        fixed_999 = next(trial for trial in report["trials"]
+                         if trial["worker_limit"] == 999 and trial["policy"] == "fixed")
+        self.assertEqual(fixed_999["accepted"], 999)
+        self.assertEqual(fixed_999["peak_active_workers"], 999)
+        ramp_999 = next(trial for trial in report["trials"]
+                        if trial["worker_limit"] == 999 and trial["policy"] == "progressive")
+        self.assertEqual(ramp_999["planned_wave_sizes"], [5, 10, 20, 40, 80, 160, 320, 364])
+        self.assertEqual(ramp_999["accepted"], 999)

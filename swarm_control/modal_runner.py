@@ -23,7 +23,7 @@ from .modal_worker import (
     benchmark_bundle_summary,
     valid_path,
 )
-from .pilot_budget import MAX_TTL_SECONDS
+from .pilot_budget import MAX_BUDGET_USD, MAX_TASKS, MAX_TTL_SECONDS
 from .pilot_state import batch_summary, common_state, verify_github_tasks
 from .progress import WorkerProgress
 from .project import load_project
@@ -136,8 +136,8 @@ def overlap_pairs(tasks):
 
 
 def validate_batch(tasks, workers, *, allow_overlap=False):
-    if type(workers) is not int or not 1 <= workers <= 100:
-        raise ValueError("workers must be between 1 and 100")
+    if type(workers) is not int or not 1 <= workers <= MAX_TASKS:
+        raise ValueError(f"workers must be between 1 and {MAX_TASKS}")
     if not tasks:
         raise ValueError("a batch requires at least one task")
     for index, task in enumerate(tasks):
@@ -219,7 +219,7 @@ def verify_gateway_capacity(admission, workers, project=None):
     # Older gateways had twenty upstream slots. Their missing field supports
     # small cohorts only; a larger cohort must attest its deployed capacity.
     capacity = admission.get("gateway_concurrency", 20)
-    if type(capacity) is not int or not workers <= capacity <= 100:
+    if type(capacity) is not int or not workers <= capacity <= MAX_TASKS:
         raise ValueError(
             "deployed gateway capacity is missing or insufficient for this synchronized cohort; "
             "redeploy the configured gateway before another explicitly budgeted attempt"
@@ -326,8 +326,8 @@ def dispatch_tasks(tasks, workers, execute, on_complete, *, admit=None,
     """
     if not tasks and ramp_start is None:
         return []
-    if type(workers) is not int or not 1 <= workers <= 100:
-        raise ValueError("workers must be between 1 and 100")
+    if type(workers) is not int or not 1 <= workers <= MAX_TASKS:
+        raise ValueError(f"workers must be between 1 and {MAX_TASKS}")
 
     def admission_hold():
         if admit is not None and not admit():
@@ -1018,8 +1018,8 @@ def main():
             waves = rollout_waves(len(args.tasks), args.workers, args.ramp_start)
         except ValueError as error:
             parser.error(str(error))
-    if args.require_parallel is None and args.workers == 100:
-        args.require_parallel = 100
+    if args.require_parallel is None and args.workers >= 100:
+        args.require_parallel = args.workers
     args.run_id = validated_run_id(args.run_id)
     project = load_project(args.project)
     configure(project)
@@ -1182,10 +1182,10 @@ def main():
             if (
                 not amount.is_finite()
                 or amount != amount.to_integral_value()
-                or not 0 < amount <= min(project.model_limit_cents, 18000)
+                or not 0 < amount <= min(project.model_limit_cents, MAX_BUDGET_USD * 100)
             ):
                 raise ValueError(
-                    "model budget requires positive whole cents within project policy, at most USD180"
+                    f"model budget requires positive whole cents within project policy, at most USD{MAX_BUDGET_USD}"
                 )
             gateway = {
                 name: modal.Function.from_name(

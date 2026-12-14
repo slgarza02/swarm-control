@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from .pilot_budget import MAX_TASKS
 from .project import load_project
 from .rollout import MINIMUM_VALIDATED_PERCENT, rollout_waves, wave_passes
 from .workload import (
@@ -18,7 +19,6 @@ from .workload import (
     require_cohort,
 )
 
-MAX_TASKS = 100
 MAX_SCENARIO_BYTES = 256 * 1024
 
 
@@ -74,7 +74,7 @@ def _task_timing(value, defaults):
     return timing
 
 
-def parse_scenario(value, task_ids, *, provider_default=100):
+def parse_scenario(value, task_ids, *, provider_default=None):
     _validate_keys(value, {"provider_slots", "review_slots", "ci_slots", "review_release",
                            "defaults", "tasks"}, "Scenario")
     overrides = value.get("tasks", {})
@@ -83,11 +83,13 @@ def parse_scenario(value, task_ids, *, provider_default=100):
     release = value.get("review_release", "after_workers")
     if release not in ("after_workers", "as_validated"):
         raise ValueError("review_release must be after_workers or as_validated")
+    default_slots = min(MAX_TASKS, max(100, len(task_ids)))
+    provider_default = default_slots if provider_default is None else provider_default
     return Scenario(
-        provider_slots=_bounded_integer(value.get("provider_slots", provider_default), 1, 100,
+        provider_slots=_bounded_integer(value.get("provider_slots", provider_default), 1, MAX_TASKS,
                                         "provider_slots"),
-        review_slots=_bounded_integer(value.get("review_slots", 100), 1, 100, "review_slots"),
-        ci_slots=_bounded_integer(value.get("ci_slots", 100), 1, 100, "ci_slots"),
+        review_slots=_bounded_integer(value.get("review_slots", default_slots), 1, MAX_TASKS, "review_slots"),
+        ci_slots=_bounded_integer(value.get("ci_slots", default_slots), 1, MAX_TASKS, "ci_slots"),
         review_release=release,
         tasks={task_id: _task_timing(overrides[task_id], defaults) if task_id in overrides
                else defaults for task_id in task_ids},
@@ -229,7 +231,7 @@ def _read_scenario(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--synthetic-tasks", type=int, help="Generate a cohort of 2–100 tasks")
+    source.add_argument("--synthetic-tasks", type=int, help=f"Generate a cohort of 2–{MAX_TASKS} tasks")
     source.add_argument("--project", type=Path, help="Read a prepared target project")
     parser.add_argument("--manifest", type=Path, help="Required with --project; a frozen taskIds array")
     parser.add_argument("--base", help="Git commit or local ref for a project cohort")
@@ -243,8 +245,8 @@ def main():
     args = parser.parse_args()
 
     limits = sorted(set(args.workers))
-    if len(limits) > 10 or not all(2 <= limit <= 100 for limit in limits):
-        parser.error("Choose up to 10 distinct worker limits from 2 to 100")
+    if len(limits) > 10 or not all(2 <= limit <= MAX_TASKS for limit in limits):
+        parser.error(f"Choose up to 10 distinct worker limits from 2 to {MAX_TASKS}")
     project, frontier = None, None
     if args.project:
         if not args.manifest:
@@ -252,7 +254,7 @@ def main():
         tasks = read_task_manifest(args.manifest)
         if (not 2 <= len(tasks) <= MAX_TASKS or not all(_public_task_id(task) for task in tasks)
                 or len(set(tasks)) != len(tasks)):
-            parser.error("Rehearsal requires 2–100 distinct valid task IDs")
+            parser.error(f"Rehearsal requires 2–{MAX_TASKS} distinct valid task IDs")
         project = load_project(args.project)
         frontier = analyze_project(project, tasks, workers=max(limits), base=args.base or project.base_ref)
         require_cohort(frontier, len(tasks))
@@ -266,7 +268,7 @@ def main():
     preset = args.preset or "healthy"
     scenario_input = _read_scenario(args.scenario) if args.scenario else PRESETS[preset]
     scenario = parse_scenario(scenario_input, tasks,
-                              provider_default=project.gateway_concurrency if project else 100)
+                              provider_default=project.gateway_concurrency if project else min(MAX_TASKS, max(100, len(tasks))))
     scenario_data = asdict(scenario)
     timings = scenario_data.pop("tasks")
     base_sha = frontier["base_sha"] if frontier else None

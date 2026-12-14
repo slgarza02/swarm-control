@@ -21,6 +21,7 @@ from decimal import Decimal, DecimalException
 from pathlib import Path
 
 from .dashboard_catalog import REPO, SECRET, identity, label
+from .pilot_budget import MAX_BUDGET_USD, MAX_TASKS
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_TASK_BYTES = 256 * 1024
@@ -111,17 +112,17 @@ def _options(value):
               "label": "New run", "context_mode": "full", "require_parallel": None,
               "no_progress_timeout": None, **value}
     tasks = result.get("task_ids")
-    _require(isinstance(tasks, list) and 1 <= len(tasks) <= 100,
-             "Select between 1 and 100 tasks")
+    _require(isinstance(tasks, list) and 1 <= len(tasks) <= MAX_TASKS,
+             f"Select between 1 and {MAX_TASKS} tasks")
     _require(all(isinstance(item, str) and re.fullmatch(r"[A-Z][A-Z0-9_-]{1,39}", item)
                  for item in tasks) and len(set(tasks)) == len(tasks), "Invalid or duplicate task IDs")
-    _require(type(result["workers"]) is int and 1 <= result["workers"] <= min(100, len(tasks)),
-             "Agents must be between 1 and the number of selected tasks, at most 100")
+    _require(type(result["workers"]) is int and 1 <= result["workers"] <= min(MAX_TASKS, len(tasks)),
+             f"Agents must be between 1 and the number of selected tasks, at most {MAX_TASKS}")
     _require(type(result["timeout"]) is int and 30 <= result["timeout"] <= 1800,
              "Coding time must be between 30 and 1800 seconds")
     required = result["require_parallel"]
-    if required is None and result["workers"] == 100:
-        required = result["require_parallel"] = 100
+    if required is None and result["workers"] >= 100:
+        required = result["require_parallel"] = result["workers"]
     _require(required is None or type(required) is int and 1 <= required <= result["workers"],
              "Required independent tasks must be within the selected agent count")
     idle = result["no_progress_timeout"]
@@ -151,7 +152,8 @@ def _options(value):
         try:
             amount = Decimal(str(result["model_budget"])) * 100
             _require(amount.is_finite() and amount == amount.to_integral_value()
-                     and 0 < amount <= 18000, "Model reservation must use whole cents, up to USD180")
+                     and 0 < amount <= MAX_BUDGET_USD * 100,
+                     f"Model reservation must use whole cents, up to USD{MAX_BUDGET_USD}")
             result["model_budget"] = int(amount) / 100
         except DecimalException:
             raise ValueError("Invalid model reservation") from None
@@ -401,7 +403,7 @@ class Workspace:
             return result
         project = self._load_project(registered)
         files = sorted(project.tasks_dir.glob("*.json"))
-        _require(len(files) <= 1000, "Too many task definitions")
+        _require(len(files) <= 10000, "Too many task definitions")
         rows = []
         with _runner_project(project) as runner:
             for filename in files:
@@ -526,7 +528,7 @@ class Workspace:
             tasks, deferred = stage.get("task_ids"), stage.get("deferred_task_ids")
             workers, base = stage.get("workers"), stage.get("base_sha")
             if (isinstance(tasks, list) and isinstance(deferred, list) and tasks and deferred
-                    and len(tasks) + len(deferred) <= 100
+                    and len(tasks) + len(deferred) <= MAX_TASKS
                     and all(_public_task_id(task_id) for task_id in tasks + deferred)
                     and len(set(tasks + deferred)) == len(tasks) + len(deferred)
                     and type(workers) is int and 1 <= workers <= len(tasks)
@@ -537,9 +539,9 @@ class Workspace:
         if isinstance(rollout, dict):
             sizes = rollout.get("wave_sizes")
             threshold = rollout.get("minimum_validated_percent")
-            if (isinstance(sizes, list) and 2 <= len(sizes) <= 100
-                    and all(type(size) is int and 1 <= size <= 100 for size in sizes)
-                    and sum(sizes) <= 100 and type(threshold) is int and 1 <= threshold <= 100):
+            if (isinstance(sizes, list) and 2 <= len(sizes) <= MAX_TASKS
+                    and all(type(size) is int and 1 <= size <= MAX_TASKS for size in sizes)
+                    and sum(sizes) <= MAX_TASKS and type(threshold) is int and 1 <= threshold <= 100):
                 result["rollout"] = {"wave_sizes": sizes, "minimum_validated_percent": threshold}
         return result
 
@@ -571,7 +573,7 @@ class Workspace:
                   "worker_outcomes": {key: count for key, count in outcomes.items()
                       if key in {"validated", "needs_repair", "rejected", "failed", "interrupted", "not_dispatched",
                                  "launch_failed", "working", "preparing", "checking", "ready", "unknown"}
-                      and type(count) is int and 0 <= count <= 100},
+                      and type(count) is int and 0 <= count <= MAX_TASKS},
                   "launch_command": None}
         if run["status"] == "draft" and run["id"] is not None:
             command = ["swarm-control", "runs", "launch", project["id"], run["id"]]
@@ -799,7 +801,7 @@ class Workspace:
             if path.is_symlink() or not path.resolve().is_relative_to(directory.resolve()):
                 continue
             try:
-                data, _ = _json(path, MAX_TASK_BYTES)
+                data, _ = _json(path, MAX_BYTES)
                 if data.get("run_id") != run["id"]:
                     continue
                 _require(data.get("repository") == project.repository

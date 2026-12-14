@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from .dashboard_catalog import SECRET
+from .pilot_budget import MAX_TASKS as MAX_LIVE_AGENTS
 from .project import load_project
 
 TASK_ID = re.compile(r"[A-Z][A-Z0-9_-]{1,39}")
@@ -104,8 +105,8 @@ def preparation_blockers(report, require_parallel=None):
     if report.get("selected_blockers"):
         blockers.append("task_dependencies_not_ready")
     if require_parallel is not None:
-        if type(require_parallel) is not int or not 1 <= require_parallel <= 100:
-            raise ValueError("Required parallelism must be between 1 and 100")
+        if type(require_parallel) is not int or not 1 <= require_parallel <= MAX_LIVE_AGENTS:
+            raise ValueError(f"Required parallelism must be between 1 and {MAX_LIVE_AGENTS}")
         if report.get("safe_frontier_count", 0) < require_parallel:
             blockers.append("independent_frontier_below_required_parallelism")
         if isinstance(report.get("static_scan"), dict) and report["static_scan"].get("incomplete") is True:

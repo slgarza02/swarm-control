@@ -265,7 +265,7 @@ class PreflightTests(unittest.TestCase):
     def test_model_reserve_is_optional_proposal_and_never_implicitly_selected(self):
         self.assertIsNone(self.check()["proposed_model_reserve_cents"])
         self.assertEqual(self.check(model_budget="1.20")["proposed_model_reserve_cents"], 120)
-        for value in ("NaN", "Infinity", "0", "1.001", "180.01"):
+        for value in ("NaN", "Infinity", "0", "1.001", "1800.01"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.check(model_budget=value)
 
@@ -286,6 +286,34 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(result["authorizes_spend"])
         default = self.check()
         self.assertEqual(default["runtime_constraints"]["agent_timeout_seconds"], 300)
+        self.assertFalse((self.root / ".swarm").exists())
+
+    def test_999_worker_preflight_scales_gateway_plan_without_asserting_quota(self):
+        text = self.project.path.read_text().replace(
+            "[budget]", "[runtime]\ngateway_concurrency = 999\n[budget]\nmax_live_agents = 999",
+        )
+        self.project.path.write_text(text)
+        self.project = load_project(self.project.path)
+        ids = [f"B{number:03d}" for number in range(1, 1000)]
+        for number, task_id in enumerate(ids, 1):
+            (self.project.tasks_dir / f"{task_id}.json").write_text(json.dumps({
+                "id": task_id, "title": "Useful leaf", "prompt": "Implement contract",
+                "ownership": [f"src/{task_id}"], "acceptance": ["Contract passes"],
+                "issue": number, "status": "ready",
+            }))
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD")
+        result = preflight.build_preflight(
+            self.project, ids, workers=999, synchronized=True, base=self.base,
+        )
+        self.assertTrue(result["local_workload_ready"])
+        self.assertEqual(result["required_parallelism"], 999)
+        self.assertEqual(result["local_admission"]["ready_task_count"], 999)
+        self.assertTrue(result["configured_gateway_capacity_sufficient"])
+        resources = result["resource_plan"]
+        self.assertEqual(resources["logical_container_inventory"]["minimum_count"], 1000)
+        self.assertEqual(resources["gateway_request"], {"cpu": 1.0, "memory_mib": 1024})
+        self.assertEqual(result["local_admission"]["minimum_infrastructure_reserve_cents"], 30070)
         self.assertFalse((self.root / ".swarm").exists())
 
     def test_cli_routes_without_run_or_deploy_and_reports_stage_success(self):

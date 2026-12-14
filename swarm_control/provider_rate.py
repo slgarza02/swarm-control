@@ -11,6 +11,8 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
+from .pilot_budget import MAX_TASKS
+
 
 class ProviderRateError(Exception):
     """A safe, fixed rejection code suitable for an HTTP 429 response."""
@@ -25,7 +27,7 @@ class ProviderRatePolicy:
     tokens_per_minute: int
     requests_per_minute: int
     max_wait_seconds: float = 300
-    max_waiters: int = 100
+    max_waiters: int = MAX_TASKS
 
     def __post_init__(self):
         for name in ("tokens_per_minute", "requests_per_minute"):
@@ -37,8 +39,8 @@ class ProviderRatePolicy:
             or not 0 < self.max_wait_seconds <= 300
         ):
             raise ValueError("max_wait_seconds must be positive and at most 300")
-        if type(self.max_waiters) is not int or not 1 <= self.max_waiters <= 100:
-            raise ValueError("max_waiters must be between 1 and 100")
+        if type(self.max_waiters) is not int or not 1 <= self.max_waiters <= MAX_TASKS:
+            raise ValueError(f"max_waiters must be between 1 and {MAX_TASKS}")
 
 
 def admission_rate_settings(policy):

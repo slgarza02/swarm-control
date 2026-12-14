@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .local_commands import execute, redact, validation_environment
+from .pilot_budget import MAX_TASKS
 from .project import load_project
 from .setup_common import SetupError, private_json, require
 from .setup_common import project_path as _path
@@ -85,7 +86,7 @@ class Onboarding:
         from .desktop_tools import status as tools_status
         return {"schema_version": 1, "connections": self.connections.status(), "tools": tools_status(self.workspace.path),
                 "operations": summaries[-30:], "busy": self.busy,
-                "capabilities": {"actions": sorted(ACTIONS), "worker_capacity": 100,
+                "capabilities": {"actions": sorted(ACTIONS), "worker_capacity": MAX_TASKS,
                     "arbitrary_shell": False, "automatic_ai_planning": True,
                     "credentials_entered_only_in_explicit_connection_forms": True,
                     "cli_commands": ["plan", "analyze", "preflight", "budget", "ops", "integrate", "integrate-queue", "probe", "deploy-gateway"]}}

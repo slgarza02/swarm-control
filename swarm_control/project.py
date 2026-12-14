@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .health import FailurePolicy
 from .modal_worker import valid_path
+from .pilot_budget import MAX_TASKS
 
 
 def require(value, message):
@@ -160,8 +161,8 @@ def load_project(path):
     require(isinstance(source_transport, str) and source_transport in {"github", "bundle"},
             "runtime.source_transport must be github or bundle")
     gateway_concurrency = runtime.get("gateway_concurrency", 20)
-    require(type(gateway_concurrency) is int and 1 <= gateway_concurrency <= 100,
-            "runtime.gateway_concurrency must be an integer between 1 and 100")
+    require(type(gateway_concurrency) is int and 1 <= gateway_concurrency <= MAX_TASKS,
+            f"runtime.gateway_concurrency must be an integer between 1 and {MAX_TASKS}")
     rates = {field: runtime.get(field) for field in
              ("gateway_tokens_per_minute", "gateway_requests_per_minute")}
     require(all(value is None for value in rates.values()) or all(value is not None for value in rates.values()),
@@ -173,8 +174,8 @@ def load_project(path):
     live = budget.get("live_enabled", False)
     maximum = budget.get("max_live_agents", 10)
     require(type(live) is bool, "live_enabled must be boolean")
-    require(type(maximum) is int and 1 <= maximum <= 100,
-            "max_live_agents must be between 1 and 100; capacity is not spend authorization")
+    require(type(maximum) is int and 1 <= maximum <= MAX_TASKS,
+            f"max_live_agents must be between 1 and {MAX_TASKS}; capacity is not spend authorization")
     limits = {}
     for field in ("model_limit_cents", "infra_limit_cents"):
         limits[field] = budget.get(field, 0)

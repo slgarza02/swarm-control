@@ -69,27 +69,27 @@ class ProjectTests(unittest.TestCase):
         project = make_project(self.root)
         self.assertEqual(project.max_live_agents, 10)
         self.assertEqual(project.gateway_concurrency, 20)
-        project.path.write_text(project.path.read_text() + "max_live_agents = 100\n")
+        project.path.write_text(project.path.read_text() + "max_live_agents = 999\n")
         larger = load_project(project.path)
-        self.assertEqual(larger.max_live_agents, 100)
+        self.assertEqual(larger.max_live_agents, 999)
         self.assertFalse(larger.live_enabled)
         self.assertEqual(larger.model_limit_cents, 1800)
         with self.assertRaisesRegex(ValueError, "live execution is disabled"):
             larger.require_live()
-        project.path.write_text(project.path.read_text().replace("max_live_agents = 100", "max_live_agents = 101"))
-        with self.assertRaisesRegex(ValueError, "between 1 and 100"):
+        project.path.write_text(project.path.read_text().replace("max_live_agents = 999", "max_live_agents = 1000"))
+        with self.assertRaisesRegex(ValueError, "between 1 and 999"):
             load_project(project.path)
 
     def test_gateway_concurrency_is_validated_separately_from_live_spend(self):
         project = make_project(self.root)
         original = project.path.read_text()
-        for value in (0, 101, True, 1.5, "100"):
+        for value in (0, 1000, True, 1.5, "999"):
             project.path.write_text(original.replace("[budget]", "[runtime]\ngateway_concurrency = " + json.dumps(value) + "\n[budget]"))
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "gateway_concurrency"):
                 load_project(project.path)
-        project.path.write_text(original.replace("[budget]", "[runtime]\ngateway_concurrency = 100\n[budget]"))
+        project.path.write_text(original.replace("[budget]", "[runtime]\ngateway_concurrency = 999\n[budget]"))
         configured = load_project(project.path)
-        self.assertEqual(configured.gateway_concurrency, 100)
+        self.assertEqual(configured.gateway_concurrency, 999)
         self.assertFalse(configured.live_enabled)
         self.assertEqual(configured.model_limit_cents, 1800)
 
