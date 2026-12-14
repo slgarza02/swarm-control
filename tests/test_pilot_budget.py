@@ -325,6 +325,43 @@ class BudgetTests(unittest.TestCase):
         finish(run, "A", pending["id"], completed(model="gpt-5.4-2026-11-01"), error="completed")
         self.assertEqual(run["tasks"]["A"]["completed"], 1)
 
+    def test_nested_usage_details_settle_while_invalid_nested_details_fail_closed(self):
+        nested_event = completed(inputs=100, outputs=20)
+        nested_event["response"]["usage"]["input_tokens_details"] = {
+            "cached_tokens": 50,
+            "cache_write_tokens": 40,
+            "cache_write_tokens_details": {"ttl_12h_tokens": 0, "ttl_30m_tokens": 40},
+        }
+        run, _ = new_run("nested", ["A"], now=100)
+        pending = reserve(run, "A", 1000, 100, now=101)
+        counted(run, "A", pending["id"], 100)
+        self.assertTrue(finish(run, "A", pending["id"], nested_event, error="completed"))
+        self.assertEqual(run["tasks"]["A"]["committed_micro"], cost_micro(100, 20))
+        self.assertEqual(run["tasks"]["A"]["retained_micro"], 0)
+        self.assertEqual(run["tasks"]["A"]["completed"], 1)
+        self.assertEqual(run["tasks"]["A"]["errors"], 0)
+        self.assertIsNone(run["tasks"]["A"]["last_error"])
+
+        too_deep = {"a": {"b": {"c": {"d": 1}}}}
+        for bad_details in (
+            {"cache_write_tokens_details": {"ttl_30m_tokens": 101}},
+            {"cache_write_tokens_details": {"ttl_30m_tokens": "40"}},
+            {"cache_write_tokens_details": {"ttl_30m_tokens": True}},
+            {"cache_write_tokens_details": {"ttl_30m_tokens": -1}},
+            too_deep,
+            "not-a-dict",
+        ):
+            with self.subTest(bad_details=bad_details):
+                bad_event = completed(inputs=100, outputs=20)
+                bad_event["response"]["usage"]["input_tokens_details"] = bad_details
+                bad_run, _ = new_run("bad-nested", ["A"], now=100)
+                bad_pending = reserve(bad_run, "A", 1000, 100, now=101)
+                counted(bad_run, "A", bad_pending["id"], 100)
+                finish(bad_run, "A", bad_pending["id"], bad_event, error="completed")
+                self.assertEqual(bad_run["tasks"]["A"]["retained_micro"], bad_pending["reserved_micro"])
+                self.assertEqual(bad_run["tasks"]["A"]["committed_micro"], 0)
+                self.assertEqual(bad_run["tasks"]["A"]["last_error"], "usage_details_invalid")
+
 
 class RequestTests(unittest.TestCase):
     def test_codex_first_and_tool_round_trip_shapes_strip_telemetry_and_collaboration(

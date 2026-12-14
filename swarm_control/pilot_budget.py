@@ -248,6 +248,20 @@ def counted(run, task_id, request_id, count):
     pending["counted_input"] = count
 
 
+def _validate_usage_details(details, maximum, *, depth=0):
+    if details is None:
+        return
+    if not isinstance(details, dict) or depth >= 3:
+        raise PolicyError("usage_details_invalid", 400)
+    for value in details.values():
+        if value is None:
+            continue
+        if isinstance(value, dict):
+            _validate_usage_details(value, maximum, depth=depth + 1)
+        else:
+            integer(value, maximum=maximum)
+
+
 def usage_cost_with_reason(event, pending, *, expected_model=MODEL):
     """Only a complete, internally consistent provider event permits a refund."""
     try:
@@ -280,15 +294,10 @@ def usage_cost_with_reason(event, pending, *, expected_model=MODEL):
             ("input_tokens_details", inputs),
             ("output_tokens_details", outputs),
         ):
-            details = usage.get(detail_key, {})
-            if not isinstance(details, dict):
+            try:
+                _validate_usage_details(usage.get(detail_key), detail_total)
+            except PolicyError:
                 return None, "usage_details_invalid"
-            for value in details.values():
-                if value is not None:
-                    try:
-                        integer(value, maximum=detail_total)
-                    except PolicyError:
-                        return None, "usage_details_invalid"
         return (cost_micro(inputs, outputs), inputs, outputs), None
     except (KeyError, TypeError, PolicyError):
         return None, "usage_event_invalid"
