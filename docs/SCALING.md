@@ -8,7 +8,7 @@ operation or autonomous end-to-end review. The runner and gateway now accept up 
 three-way integration and accounting at that size. This is implementation capacity;
 useful 100-way operation and the AFK comparison remain unproven.
 
-The [November 11 hundred-worker pilot](https://github.com/slgarza/Afterimage/blob/main/docs/swarm/pilot100-2026-11-11.md)
+A previous hundred-worker pilot
 subsequently exercised the real dispatcher and provider infrastructure. It observed
 100 distinct VMs, coding threads and per-task command/model activity, with 63
 nonempty patches and 37 empty patches. All 100 original reports ended
@@ -101,9 +101,8 @@ readiness or provider admission.
 1. Validate a small cohort on a second real repository. Private targets can use
    the shipped [frozen source bundle transport](PRIVATE_REPOSITORIES.md), with
    account credentials confined to the trusted controller. Offline bundle tests
-   do not establish a live private-repository delivery. The
-   [target assessment](contest/TARGET-ASSESSMENT.md) keeps Afterimage for the next
-   collision pilot and defines the gate for a more mature final benchmark target.
+   do not establish a live private-repository delivery. See
+   [the official X Prize run guide](contest/XPRIZE-OFFICIAL-RUN.md) for the active target benchmark.
 2. Add distributed leases and heartbeats before multiple controller hosts. Existing
    local completion checkpoints and locks cannot coordinate separate clones.
 3. Improve the integration queue and assign repair owners. Keep checks on combined

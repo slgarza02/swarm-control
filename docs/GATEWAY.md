@@ -253,8 +253,8 @@ absence of inference before a permit; they do not demonstrate live quota or
 Codex 0.166 previously
 completed a two-request localhost SSE simulation: both real CLI request shapes
 passed the policy, the local printf command executed, and Codex returned READY.
-The simulation used a dummy credential and made no model calls. The original
-Afterimage live pilot is recorded in its delivery report. This extraction is
+The simulation used a dummy credential and made no model calls. Live paid runs
+record their settlement and metrics in the target's private delivery report. This extraction is
 validated offline and does not deploy a new gateway or start another paid run.
 
 Sources: [Sol pricing](https://developers.openai.com/api/docs/models/gpt-6.1-sol),

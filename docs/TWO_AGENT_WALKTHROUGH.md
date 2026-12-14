@@ -66,8 +66,8 @@ used those placeholders. Both issues must be open, both tasks must be `ready`,
 and their paths must remain disjoint. The existing baseline should still pass.
 
 A real project follows the same pattern with useful backlog items, architecture
-instructions and its own commands. It must not reuse Afterimage's completed tasks
-or fabricate trivial tickets to inflate a benchmark.
+instructions and its own commands. It must use its own genuine tasks rather than
+reusing completed tasks or fabricating trivial tickets to inflate a benchmark.
 
 ## 3. Store your model credential
 

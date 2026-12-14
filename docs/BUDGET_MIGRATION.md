@@ -4,7 +4,7 @@
 prepares a proposed policy increase without allocating money or creating resources.
 Applying an increase is a separate, explicit offline operation requiring a reviewed plan and
 a private receipt of the owner's actual authorization. A plan is not authorization.
-This guide does not approve any increase for Afterimage or another project.
+This guide does not approve any budget increase without explicit owner authorization.
 
 Start with [spend reporting](BILLING.md) when assessing money. A local admission
 policy and its retained reservations do not describe provider spend or account

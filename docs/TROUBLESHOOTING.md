@@ -66,7 +66,7 @@ credential boundary and specific HTTP error codes.
 
 | Error or outcome | Action |
 | --- | --- |
-| `live execution is disabled` | Expected for the demo and migrated Afterimage profile. A new owner-authorized paid run needs an explicitly enabled, funded policy. |
+| `live execution is disabled` | Expected for the demo and unconfigured profiles. A new owner-authorized paid run needs an explicitly enabled, funded policy. |
 | Task is merged, already recorded, or its issue is closed | Inspect the completed attempt. Choose genuinely new work; do not reset state to redispatch it. |
 | Overlapping tasks | Revisit dependencies and ownership, or explicitly use `plan`/`run --allow-overlap` for reviewed shared-file work in isolated checkouts. Scope enforcement still applies. |
 | Missing/unmerged dependency | Record the dependency's real merged PR and select a base containing its merge. |
@@ -74,7 +74,7 @@ credential boundary and specific HTTP error codes.
 | Synchronized cohort exceeds gateway capacity | Verify upstream quota, configure `runtime.gateway_concurrency`, then redeploy. Local capacity is checked before allocation and authenticated admission capacity before sandbox launch. Missing deployed capacity is rejected above 20 workers; admission mismatches stop the run with allocation retained. Verify the HTTP URL belongs to that gateway app. |
 | Local admission model/infrastructure allowance exhausted | Prior allocations remain reserved, including failed attempts. This is not proof that provider credit is empty or that reservations were billed. Use [budget status](BILLING.md) to inspect the distinct sources; new local allowance still needs an actual authorized migration. |
 | Stored budget policy differs | Editing TOML does not migrate the ledger. Keep the old limits and disabled execution, then use the [reviewed budget migration](BUDGET_MIGRATION.md). Budget inspection and migration planning are read-only; applying an increase needs actual authorization and preserves every allocation. |
-| Legacy pilot allowance must be preserved | The imported Afterimage ledger retains USD18/USD7 and prior spend. Do not create a replacement ledger to evade that ceiling. |
+| Legacy pilot allowance must be preserved | An imported legacy ledger retains USD18/USD7 and prior spend. Do not create a replacement ledger to evade that ceiling. |
 | PR/check pagination incomplete, changed or limit exceeded | Pagination is bounded to 100 pages. Inspect the remote list and retry read-only inspection after it stabilizes; do not ignore unreturned PRs or checks. |
 | `gateway_busy` | Configured provider slots remained full for 15 seconds; the rejected request made no provider call or reservation. Inspect `runtime.gateway_concurrency` and actual API quota; a synchronized 100-worker stage needs explicit adequate capacity. Existing Codex retry limits still apply. |
 

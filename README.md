@@ -113,9 +113,7 @@ unknowns. The loopback viewer makes no provider calls or execution/accounting wr
 | [Spend reporting](docs/BILLING.md) | Provider cost evidence, source freshness and local reservations without invented account balances |
 | [Budget migration](docs/BUDGET_MIGRATION.md) | Read-only proposals and separately authorized cumulative increases preserving every allocation |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Setup, budget, worker and integration failures |
-| [Presentation](docs/contest/PRESENTATION.md) | Current capabilities, historical pilot results and benchmark objectives |
-| [Target assessment](docs/contest/TARGET-ASSESSMENT.md) | Dated Afterimage assessment and criteria for a future benchmark target |
-| [Benchmark and evidence](docs/contest/BENCHMARK.md) | Fair AFK comparison; [reporting checklist and template](docs/contest/EVIDENCE.md) |
+| [Official X Prize Run](docs/contest/XPRIZE-OFFICIAL-RUN.md) | Controller setup, scaling/settlement hardening, and target run evidence for `team-telnyx/pylon-account-priority-sync-xprize` |
 
 The interface, guides and example use English. The standalone extraction and
 tutorial are tested offline; their documentation does not imply a new paid
@@ -131,8 +129,8 @@ cohort ran.
 | Modal | Temporary worker VMs and trusted model gateway |
 | GitHub | Issues, source history, reviewed PRs and CI |
 
-Afterimage is the first client project. Its source, tasks and private run evidence
-are not copied into this controller. Each target uses a separate controller
+Client target repositories keep their source, tasks and private run evidence
+in their own checkouts rather than inside this controller. Each target uses a separate controller
 process. Git worktrees share their original checkout's ledger and dispatcher lock.
 
 ## Try the local example
@@ -275,7 +273,6 @@ These checks make no paid model or Modal calls.
 
 ## Project history
 
-[Project lineage and dated pilot records](docs/archive/README.md#project-lineage-and-pilot-evidence)
-are preserved separately from current operating instructions. Afterimage is a
-separate client repository; its private source, credentials and runtime evidence
-are not included in this controller.
+Current X Prize target documentation and controller setup records live in
+[the official X Prize run guide](docs/contest/XPRIZE-OFFICIAL-RUN.md). Client target
+repositories maintain their own source history, credentials and private `.swarm/` runtime evidence.
