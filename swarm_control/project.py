@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .health import FailurePolicy
 from .modal_worker import valid_path
-from .pilot_budget import MAX_TASKS
+from .pilot_budget import DEFAULT_MODEL, MAX_TASKS, MODEL_RE
 
 
 def require(value, message):
@@ -57,6 +57,7 @@ class Project:
     gateway_requests_per_minute: int | None = None
     failure_policy: FailurePolicy = dataclass_field(default_factory=FailurePolicy)
     source_transport: str = "github"
+    model: str = DEFAULT_MODEL
 
     @property
     def clone_url(self):
@@ -111,7 +112,7 @@ def load_project(path):
         (validation, {"install", "checks", "required_checks"}),
         (runtime, {"network_domains", "worker_app", "gateway_app", "gateway_ledger",
                    "gateway_concurrency", "gateway_tokens_per_minute", "gateway_requests_per_minute",
-                   "openai_secret", "environment", "image", "setup_commands", "source_transport"}),
+                   "openai_secret", "environment", "image", "setup_commands", "source_transport", "model"}),
         (budget, {"live_enabled", "max_live_agents", "model_limit_cents", "infra_limit_cents"}),
         (operations, {"window_seconds", "minimum_failures", "minimum_tasks", "minimum_share"}),
     ):
@@ -160,6 +161,10 @@ def load_project(path):
     source_transport = runtime.get("source_transport", "github")
     require(isinstance(source_transport, str) and source_transport in {"github", "bundle"},
             "runtime.source_transport must be github or bundle")
+    model = runtime.get("model", DEFAULT_MODEL)
+    require(isinstance(model, str) and MODEL_RE.fullmatch(model)
+            and not re.search(r"(?:sk-|gh[pousr]_|github_pat_)", model, re.IGNORECASE),
+            "runtime.model must be a valid non-secret model identifier")
     gateway_concurrency = runtime.get("gateway_concurrency", 20)
     require(type(gateway_concurrency) is int and 1 <= gateway_concurrency <= MAX_TASKS,
             f"runtime.gateway_concurrency must be an integer between 1 and {MAX_TASKS}")
@@ -189,4 +194,5 @@ def load_project(path):
                    domains, names["worker_app"], names["gateway_app"], names["gateway_ledger"],
                    names["openai_secret"], names["environment"],
                    image, setup, live, maximum, **limits, gateway_concurrency=gateway_concurrency,
-                   **rates, failure_policy=FailurePolicy(**operations), source_transport=source_transport)
+                   **rates, failure_policy=FailurePolicy(**operations), source_transport=source_transport,
+                   model=model)

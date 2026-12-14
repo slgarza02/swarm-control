@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import time
+from contextlib import asynccontextmanager
 
 import modal
 
@@ -11,6 +12,7 @@ from .pilot_budget import (
     COUNT_FIELDS,
     MAX_BODY_BYTES,
     MAX_TASKS,
+    MODEL,
     BudgetService,
     PolicyError,
     SSEUsage,
@@ -60,6 +62,7 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     .env({"SWARM_GATEWAY_APP": APP_NAME, "SWARM_GATEWAY_LEDGER": DICT_NAME,
           "SWARM_GATEWAY_CONCURRENCY": str(MAX_UPSTREAM_REQUESTS),
+          "SWARM_MODEL": MODEL,
           "SWARM_OPENAI_SECRET": SECRET_NAME,
           **({"SWARM_GATEWAY_TPM": str(PROVIDER_RATE.tokens_per_minute),
               "SWARM_GATEWAY_RPM": str(PROVIDER_RATE.requests_per_minute)}
@@ -113,6 +116,7 @@ def build_web_app(
     provider_rate=PROVIDER_RATE,
     rate_limiter=None,
     request_metrics=None,
+    allowed_model=MODEL,
 ):
     """Injectable HTTP app; tests may use an in-memory store/mock transport."""
     import httpx
@@ -128,7 +132,25 @@ def build_web_app(
     capacity = asyncio.BoundedSemaphore(max_upstream_requests)
     if rate_limiter is None and provider_rate is not None:
         rate_limiter = ProviderRateLimiter(provider_rate)
-    web = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    shared_client = httpx.AsyncClient(
+        transport=transport,
+        follow_redirects=False,
+        trust_env=False,
+        timeout=httpx.Timeout(30, read=REQUEST_SECONDS),
+        limits=httpx.Limits(
+            max_connections=max_upstream_requests + 20,
+            max_keepalive_connections=min(100, max_upstream_requests),
+        ),
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        try:
+            yield
+        finally:
+            await shared_client.aclose()
+
+    web = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     metrics = request_metrics if request_metrics is not None else RequestMetrics()
     web.state.request_metrics = metrics
 
@@ -174,7 +196,7 @@ def build_web_app(
                             raise PolicyError("request_too_large", 413)
             except (TimeoutError, ClientDisconnect) as exc:
                 raise PolicyError("request_body_interrupted", 408) from exc
-            body, upper = prepare_request(bytes(raw))
+            body, upper = prepare_request(bytes(raw), allowed_model=allowed_model)
         # A bounded queue absorbs synchronized cohorts. Capacity rejection makes
         # no provider call and acquires no budget reservation; a retry still
         # uses the same task/run allowance.
@@ -192,12 +214,7 @@ def build_web_app(
                 )
             timing.flag("reservation_admitted")
             request_id = pending["id"]
-            client = httpx.AsyncClient(
-                transport=transport,
-                follow_redirects=False,
-                trust_env=False,
-                timeout=httpx.Timeout(30, read=REQUEST_SECONDS),
-            )
+            client = shared_client
         except BaseException:
             timing.outcome("reservation_rejected")
             capacity.release()
@@ -223,7 +240,6 @@ def build_web_app(
                 try:
                     if upstream is not None:
                         await upstream.aclose()
-                    await client.aclose()
                 finally:
                     # Failed settlement leaves the original durable reservation in
                     # place. Do not print exception bodies or retry uncertain writes.
@@ -294,7 +310,7 @@ def build_web_app(
                     )
             # Recheck the independent cancellation key immediately before send.
             with timing.phase("recheck"):
-                await service.authenticate(authorization[7:], time.time())
+                await service.check_not_stopped(run_id, time.time())
             with timing.phase("inference_send"):
                 timing.flag("inference_http_attempted")
                 upstream = await client.send(
@@ -358,7 +374,7 @@ def build_web_app(
                                     first_byte = False
                                 if time.monotonic() >= next_check:
                                     with timing.phase("stream_auth"):
-                                        await service.authenticate(authorization[7:], time.time())
+                                        await service.check_not_stopped(run_id, time.time())
                                     next_check = time.monotonic() + 1
                                 parser.feed(chunk)
                                 if parser.event is not None and not parser.failed:

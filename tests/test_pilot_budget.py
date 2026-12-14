@@ -18,6 +18,7 @@ from swarm_control.pilot_budget import (
     PolicyError,
     SSEUsage,
     charged,
+    configured_model,
     cost_micro,
     counted,
     finish,
@@ -284,6 +285,45 @@ class BudgetTests(unittest.TestCase):
         self.assertLessEqual(
             sum(charged(task) for task in run["tasks"].values()), 18_000_000
         )
+
+    def test_dated_model_snapshot_and_auto_tier_settle_while_mismatches_expose_safe_reasons(self):
+        for event in (completed(model=f"{MODEL}-2026-11-01"), completed(service_tier="auto")):
+            run, _ = new_run("snap", ["A"], now=100)
+            pending = reserve(run, "A", 1000, 100, now=101)
+            counted(run, "A", pending["id"], 100)
+            self.assertTrue(finish(run, "A", pending["id"], event, error="completed"))
+            self.assertEqual(run["tasks"]["A"]["committed_micro"], cost_micro(100, 20))
+            self.assertEqual(run["tasks"]["A"]["retained_micro"], 0)
+            self.assertEqual(run["tasks"]["A"]["completed"], 1)
+
+        for bad_event, expected_reason in (
+            (completed(model=f"{MODEL}-pro"), "usage_model_mismatch"),
+            (completed(service_tier="priority"), "usage_service_tier_rejected"),
+            (completed(inputs=99), "usage_input_below_count"),
+            (completed(outputs=101), "usage_bounds_exceeded"),
+        ):
+            with self.subTest(expected_reason=expected_reason):
+                run, _ = new_run("bad", ["A"], now=100)
+                pending = reserve(run, "A", 1000, 100, now=101)
+                counted(run, "A", pending["id"], 100)
+                finish(run, "A", pending["id"], bad_event, error="completed")
+                self.assertEqual(run["tasks"]["A"]["retained_micro"], pending["reserved_micro"])
+                self.assertEqual(run["tasks"]["A"]["last_error"], expected_reason)
+
+    def test_configured_model_and_custom_run_model_validation(self):
+        with patch.dict(os.environ, {"SWARM_MODEL": "gpt-5.4"}):
+            self.assertEqual(configured_model(), "gpt-5.4")
+        for invalid in ("", "gpt 5", "sk-" + "a" * 32, "../bad"):
+            with patch.dict(os.environ, {"SWARM_MODEL": invalid}), self.assertRaises(ValueError):
+                configured_model()
+        run, _ = new_run("custom", ["A"], now=100, model="gpt-5.4")
+        self.assertEqual(run_report(run, now=101)["model"], "gpt-5.4")
+        body, _ = prepare_request(json.dumps({"model": "gpt-5.4", "input": "hi"}).encode(), allowed_model="gpt-5.4")
+        self.assertEqual(body["model"], "gpt-5.4")
+        pending = reserve(run, "A", 1000, 100, now=101)
+        counted(run, "A", pending["id"], 100)
+        finish(run, "A", pending["id"], completed(model="gpt-5.4-2026-11-01"), error="completed")
+        self.assertEqual(run["tasks"]["A"]["completed"], 1)
 
 
 class RequestTests(unittest.TestCase):
@@ -624,6 +664,45 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
             report["rate_limits"],
             {"x-ratelimit-limit-requests": "5000", "x-ratelimit-reset-tokens": "1m20s"},
         )
+
+    async def test_check_not_stopped_skips_run_dict_reads_and_rate_limits_throttles_bursts(self):
+        run_reads = 0
+        original_get = self.store.get
+
+        async def counting_get(key):
+            nonlocal run_reads
+            if key == "run:pilot":
+                run_reads += 1
+            return await original_get(key)
+
+        self.store.get = counting_get
+        run_id, task_id = await self.service.authenticate(self.created["tokens"]["A"], 101)
+        self.assertEqual((run_id, task_id), ("pilot", "A"))
+        reads_after_auth = run_reads
+        for _ in range(10):
+            await self.service.check_not_stopped("pilot", 102)
+        self.assertEqual(run_reads, reads_after_auth)
+        with self.assertRaisesRegex(PolicyError, "run_expired"):
+            await self.service.check_not_stopped("pilot", 1900)
+        await self.service.stop("pilot", 103)
+        with self.assertRaisesRegex(PolicyError, "run_stopped"):
+            await self.service.check_not_stopped("pilot", 103)
+
+        # First flush writes immediately; bursts within 5s throttle without taking a write lock.
+        writes = 0
+        original_put = self.store.put
+
+        async def counting_put(key, value, *, skip_if_exists=False):
+            nonlocal writes
+            if key == "run:pilot":
+                writes += 1
+            return await original_put(key, value, skip_if_exists=skip_if_exists)
+
+        self.store.put = counting_put
+        await self.service.rate_limits("pilot", {"x-ratelimit-remaining-requests": "999"})
+        self.assertEqual(writes, 1)
+        await self.service.rate_limits("pilot", {"x-ratelimit-remaining-requests": "998"})
+        self.assertEqual(writes, 1)
 
 
 HAS_HTTP = all(

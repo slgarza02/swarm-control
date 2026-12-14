@@ -10,12 +10,33 @@ import hashlib
 import hmac
 import json
 import math
+import os
 import re
 import secrets
+import time
 from contextlib import asynccontextmanager
 from decimal import Decimal, InvalidOperation
 
-MODEL = "gpt-6.1-sol"
+DEFAULT_MODEL = "gpt-6.1-sol"
+MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\Z")
+
+
+def configured_model():
+    value = os.environ.get("SWARM_MODEL", DEFAULT_MODEL)
+    if not isinstance(value, str) or not MODEL_RE.fullmatch(value) or re.search(
+        r"(?:sk-|gh[pousr]_|github_pat_)", value, re.IGNORECASE
+    ):
+        raise ValueError("SWARM_MODEL must be a valid non-secret model identifier")
+    return value
+
+
+def model_matches(actual, expected):
+    if not isinstance(actual, str) or not isinstance(expected, str):
+        return False
+    return actual == expected or re.fullmatch(re.escape(expected) + r"-\d{4}-\d{2}-\d{2}", actual) is not None
+
+
+MODEL = configured_model()
 MAX_BUDGET_USD = 1800
 MAX_BODY_BYTES = 200_000
 MAX_INPUT_TOKENS = 240_000  # Below the 272K long-context pricing threshold.
@@ -120,8 +141,12 @@ def cost_micro(input_tokens, output_tokens):
     return int(cost.to_integral_value(rounding="ROUND_CEILING"))
 
 
-def new_run(run_id, task_ids, model_budget_usd=18, ttl_seconds=1800, *, now):
+def new_run(run_id, task_ids, model_budget_usd=18, ttl_seconds=1800, *, now, model=None):
     valid_id(run_id)
+    active_model = MODEL if model is None else model
+    if (not isinstance(active_model, str) or not MODEL_RE.fullmatch(active_model)
+            or re.search(r"(?:sk-|gh[pousr]_|github_pat_)", active_model, re.IGNORECASE)):
+        raise PolicyError("model_not_allowed")
     if not isinstance(task_ids, list) or not 1 <= len(task_ids) <= MAX_TASKS:
         raise PolicyError("invalid_task_count")
     if any(not isinstance(task, str) for task in task_ids):
@@ -158,7 +183,7 @@ def new_run(run_id, task_ids, model_budget_usd=18, ttl_seconds=1800, *, now):
         "version": 1,
         "run_id": run_id,
         "state": "active",
-        "model": MODEL,
+        "model": active_model,
         "created_at": now,
         "expires_at": now + ttl_seconds,
         "budget_micro": budget,
@@ -223,40 +248,56 @@ def counted(run, task_id, request_id, count):
     pending["counted_input"] = count
 
 
-def usage_cost(event, pending):
+def usage_cost_with_reason(event, pending, *, expected_model=MODEL):
     """Only a complete, internally consistent provider event permits a refund."""
     try:
         if not isinstance(event, dict) or event.get("type") != "response.completed":
-            return None
+            return None, "usage_event_invalid"
         response = event["response"]
-        if response["status"] != "completed" or response["model"] != MODEL:
-            return None
-        if response.get("service_tier", "default") != "default":
-            return None
+        if not isinstance(response, dict) or response["status"] != "completed":
+            return None, "usage_event_invalid"
+        if not model_matches(response["model"], expected_model):
+            return None, "usage_model_mismatch"
+        if response.get("service_tier", "default") not in {"default", "auto"}:
+            return None, "usage_service_tier_rejected"
         usage = response["usage"]
-        inputs = integer(usage["input_tokens"], maximum=pending["input_upper"])
-        outputs = integer(usage["output_tokens"], maximum=pending["output_limit"])
-        total = integer(
-            usage["total_tokens"], maximum=MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS
-        )
+        if not isinstance(usage, dict):
+            return None, "usage_bounds_exceeded"
+        try:
+            inputs = integer(usage["input_tokens"], maximum=pending["input_upper"])
+            outputs = integer(usage["output_tokens"], maximum=pending["output_limit"])
+            total = integer(
+                usage["total_tokens"], maximum=MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS
+            )
+        except (KeyError, TypeError, PolicyError):
+            return None, "usage_bounds_exceeded"
         if total != inputs + outputs:
-            return None
+            return None, "usage_total_mismatch"
         counted_input = pending["counted_input"]
         if counted_input is None or inputs < counted_input:
-            return None
-        for detail_key, total in (
+            return None, "usage_input_below_count"
+        for detail_key, detail_total in (
             ("input_tokens_details", inputs),
             ("output_tokens_details", outputs),
         ):
             details = usage.get(detail_key, {})
             if not isinstance(details, dict):
-                return None
+                return None, "usage_details_invalid"
             for value in details.values():
                 if value is not None:
-                    integer(value, maximum=total)
-        return cost_micro(inputs, outputs), inputs, outputs
+                    try:
+                        integer(value, maximum=detail_total)
+                    except PolicyError:
+                        return None, "usage_details_invalid"
+        return (cost_micro(inputs, outputs), inputs, outputs), None
     except (KeyError, TypeError, PolicyError):
-        return None
+        return None, "usage_event_invalid"
+
+
+def usage_cost(event, pending, *, expected_model=MODEL):
+    """Only a complete, internally consistent provider event permits a refund."""
+    verified, _ = usage_cost_with_reason(event, pending, expected_model=expected_model)
+    return verified
 
 
 def finish(run, task_id, request_id, event=None, *, error="unknown_usage"):
@@ -265,12 +306,16 @@ def finish(run, task_id, request_id, event=None, *, error="unknown_usage"):
     # Duplicate completion is harmless; an older completion cannot refund a new call.
     if pending is None or pending["id"] != request_id:
         return False
-    verified = usage_cost(event, pending)
+    verified, reject_reason = usage_cost_with_reason(
+        event, pending, expected_model=run.get("model", MODEL)
+    )
     task["reserved_micro"] -= pending["reserved_micro"]
     if verified is None:
         task["retained_micro"] += pending["reserved_micro"]
         task["errors"] += 1
-        task["last_error"] = error
+        task["last_error"] = (
+            reject_reason if error == "completed" and reject_reason else error
+        )
     else:
         amount, inputs, outputs = verified
         task["committed_micro"] += amount
@@ -309,7 +354,7 @@ def run_report(run, *, now, stopped=False, locked=False):
     )
     return {
         "run_id": run["run_id"],
-        "model": MODEL,
+        "model": run.get("model", MODEL),
         "state": status,
         "created_at": run["created_at"],
         "expires_at": run["expires_at"],
@@ -494,8 +539,9 @@ def _node_count(value, depth=0):
     return 1
 
 
-def prepare_request(raw):
+def prepare_request(raw, *, allowed_model=None):
     """Allow only bounded stateless text Responses and locally executed tools."""
+    target_model = MODEL if allowed_model is None else allowed_model
     if not isinstance(raw, bytes) or len(raw) > MAX_BODY_BYTES:
         raise PolicyError("request_too_large", 413)
     try:
@@ -506,7 +552,7 @@ def prepare_request(raw):
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise PolicyError("invalid_json") from exc
     _keys(body, TOP_FIELDS)
-    if body.get("model", MODEL) != MODEL:
+    if body.get("model", target_model) != target_model:
         raise PolicyError("model_not_allowed")
     if (
         body.get("previous_response_id") is not None
@@ -546,7 +592,7 @@ def prepare_request(raw):
             raise PolicyError("unsupported_reasoning")
     limit = integer(body.get("max_output_tokens", MAX_OUTPUT_TOKENS), 1)
     body.update(
-        model=MODEL,
+        model=target_model,
         stream=True,
         store=False,
         service_tier="default",
@@ -636,9 +682,13 @@ class BudgetService:
     def __init__(self, store):
         self.store = store
         self.local_lock = asyncio.Lock()
+        self._run_expires = {}
+        self._rate_limit_flushed = {}
 
-    async def create(self, run_id, task_ids, model_budget_usd, ttl_seconds, now):
-        run, tokens = new_run(run_id, task_ids, model_budget_usd, ttl_seconds, now=now)
+    async def create(self, run_id, task_ids, model_budget_usd, ttl_seconds, now, *, model=None):
+        run, tokens = new_run(
+            run_id, task_ids, model_budget_usd, ttl_seconds, now=now, model=model
+        )
         run["state"] = "initializing"
         if not await self.store.put("run:" + run_id, run, skip_if_exists=True):
             raise PolicyError("run_already_exists", 409)
@@ -653,6 +703,7 @@ class BudgetService:
         )
         run["state"] = "active"
         await self.store.put("run:" + run_id, run)
+        self._run_expires[run_id] = run["expires_at"]
         return {**run_report(run, now=now), "tokens": tokens}
 
     async def authenticate(self, token, now):
@@ -667,7 +718,22 @@ class BudgetService:
         ):
             raise PolicyError("invalid_token", 401)
         check_active(run, now, bool(await self.store.get("stop:" + run_id)))
+        self._run_expires[run_id] = run["expires_at"]
         return run_id, task_id
+
+    async def check_not_stopped(self, run_id, now):
+        expires_at = self._run_expires.get(run_id)
+        if expires_at is not None:
+            if await self.store.get("stop:" + run_id):
+                raise PolicyError("run_stopped", 403)
+            if now >= expires_at:
+                raise PolicyError("run_expired", 403)
+            return
+        run = await self.store.get("run:" + run_id)
+        if run is None:
+            raise PolicyError("run_not_found", 404)
+        check_active(run, now, bool(await self.store.get("stop:" + run_id)))
+        self._run_expires[run_id] = run["expires_at"]
 
     @asynccontextmanager
     async def transaction(self, run_id):
@@ -735,8 +801,15 @@ class BudgetService:
             and re.fullmatch(r"[0-9a-zA-Z. -]{1,80}", value)
         }
         if safe:
+            now_mono = time.monotonic()
+            last = self._rate_limit_flushed.get(run_id)
+            if last is not None:
+                last_at, last_safe = last
+                if safe == last_safe or now_mono - last_at < 5.0:
+                    return
             async with self.transaction(run_id) as run:
                 run["rate_limits"].update(safe)
+            self._rate_limit_flushed[run_id] = (time.monotonic(), dict(safe))
 
     async def status(self, run_id, now):
         valid_id(run_id)

@@ -849,7 +849,7 @@ class Workspace:
         argv = [sys.executable, "-m", "swarm_control", "run", *options["task_ids"],
                 "--project", str(project.path), "--workers", str(options["workers"]),
                 "--base", run["bindings"]["base_sha"], "--timeout", str(options["timeout"]),
-                "--model", "gpt-6.1-sol", "--model-budget", str(options["model_budget"]),
+                "--model", project.model, "--model-budget", str(options["model_budget"]),
                 "--gateway-url", gateway_url, "--run-id", run_id,
                 "--context-mode", options["context_mode"], "--source-transport", project.source_transport]
         for key, flag in (("synchronized", "--synchronized"), ("allow_overlap", "--allow-overlap")):

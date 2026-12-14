@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -83,8 +84,11 @@ def _online(project, tasks, base_sha, query):
               "base_reachable_from_remote_branch": False, "exact_base_ci_green": False,
               "blockers": [], "github_get_requests": 0}
 
+    counter_lock = threading.Lock()
+
     def counted(path):
-        result["github_get_requests"] += 1
+        with counter_lock:
+            result["github_get_requests"] += 1
         return query(path)
 
     for name, check in (

@@ -19,6 +19,7 @@ def main():
     env = dict(os.environ, SWARM_GATEWAY_APP=project.gateway_app,
                SWARM_GATEWAY_LEDGER=project.gateway_ledger,
                SWARM_GATEWAY_CONCURRENCY=str(project.gateway_concurrency),
+               SWARM_MODEL=project.model,
                SWARM_OPENAI_SECRET=project.openai_secret)
     # Pacing comes from the reviewed target profile, never inherited shell values.
     for name in ("SWARM_GATEWAY_TPM", "SWARM_GATEWAY_RPM"):

@@ -133,6 +133,32 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(peak_intervals([(1, 3), (2, 4), (3, 5), (None, 8)]), 2)
         self.assertEqual(peak_intervals([(1, 2), (2, 3), (3, 4)]), 1)
 
+    def test_verify_github_tasks_fetches_issues_concurrently(self):
+        import threading
+        from threading import Barrier
+
+        tasks = [{"id": f"T{index:03}", "issue": index + 1} for index in range(50)]
+        batch_barrier = Barrier(16)
+        threads = set()
+        lock = threading.Lock()
+        count = 0
+
+        def query(path):
+            nonlocal count
+            if "/pulls?" in path:
+                return []
+            with lock:
+                threads.add(threading.get_ident())
+                count += 1
+                entered = count <= 16
+            if entered:
+                batch_barrier.wait(timeout=5)
+            return {"state": "open"}
+
+        verify_github_tasks(tasks, Path("."), "a" * 40, query=query, repository="example/project")
+        self.assertGreater(len(threads), 1)
+        self.assertEqual(count, 50)
+
 
 class BudgetAdmissionTests(unittest.TestCase):
     def setUp(self):

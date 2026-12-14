@@ -217,6 +217,10 @@ class PlanningTests(unittest.TestCase):
                           {"gateway_concurrency": 1000}):
             with self.subTest(admission=admission), self.assertRaisesRegex(ValueError, "deployed gateway"):
                 runner.verify_gateway_capacity(admission, 100)
+        project = SimpleNamespace(gateway_tokens_per_minute=None, model="gpt-5.4")
+        with self.assertRaisesRegex(ValueError, "deployed gateway model"):
+            runner.verify_gateway_capacity({"gateway_concurrency": 100, "model": "gpt-6.1-sol"}, 100, project)
+        runner.verify_gateway_capacity({"gateway_concurrency": 100, "model": "gpt-5.4"}, 100, project)
 
     def test_shared_paths_require_explicit_opt_in_but_duplicates_never_pass(self):
         tasks = [
@@ -656,6 +660,52 @@ class LifecycleTests(unittest.TestCase):
                                  runner.run_ttl_seconds(agent_timeout))
         self.assertEqual([name for name, _ in gateway_calls], ["create_run", "stop_run"])
         self.assertEqual(gateway_calls[0][1][3], 3600 if ramp_start else runner.run_ttl_seconds(agent_timeout))
+
+    def test_unsynchronized_run_above_20_also_verifies_deployed_gateway_capacity(self):
+        fake_modal = SimpleNamespace(
+            App=SimpleNamespace(lookup=lambda *_args, **_kwargs: object()),
+            Image=SimpleNamespace(from_registry=lambda *_a, **_k: SimpleNamespace(
+                apt_install=lambda *_: SimpleNamespace(
+                    run_commands=lambda *_: SimpleNamespace(add_local_file=lambda *_: object())
+                )
+            )),
+            Function=SimpleNamespace(from_name=lambda _app, name, **_: SimpleNamespace(
+                remote=lambda *args: (
+                    {"tokens": {task: "fake-task-token" for task in args[1]},
+                     "budget_usd": args[2], "created_at": 1234567, "state": "active",
+                     "expires_at": 1234567 + args[3], "gateway_concurrency": 20}
+                    if name == "create_run" else {"state": "stopped"}
+                )
+            )),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            project = make_project(Path(temporary))
+            project.path.write_text(project.path.read_text().replace(
+                "live_enabled = false", "live_enabled = true\nmax_live_agents = 30"
+            ).replace("model_limit_cents = 1800", "model_limit_cents = 5000").replace(
+                "infra_limit_cents = 700", "infra_limit_cents = 5000"
+            ).replace("[budget]", "[runtime]\ngateway_concurrency = 30\n[budget]"))
+            template = json.loads((project.tasks_dir / "A1.json").read_text())
+            task_ids = [f"T{index:03}" for index in range(30)]
+            for index, task_id in enumerate(task_ids):
+                (project.tasks_dir / f"{task_id}.json").write_text(json.dumps({
+                    **template, "id": task_id, "issue": index + 1,
+                    "ownership": [f"packages/ui/{task_id}"],
+                }))
+            with (
+                patch.multiple(runner, ROOT=project.root, PROJECT=None, REPOSITORY=None, APP=None),
+                patch.dict("sys.modules", {"modal": fake_modal}),
+                patch.object(runner, "verify_github_tasks"),
+                patch.object(runner, "execute_task") as execute_worker,
+                patch("sys.argv", ["swarm-control", "run", *task_ids,
+                                   "--project", str(project.path), "--workers", "30",
+                                   "--base", "HEAD", "--model", "gpt-6.1-sol",
+                                   "--model-budget", "10", "--gateway-url", "https://fake.modal.run"]),
+                redirect_stdout(io.StringIO()),
+                self.assertRaisesRegex(ValueError, "deployed gateway capacity"),
+            ):
+                runner.main()
+            execute_worker.assert_not_called()
 
     def test_dispatch_checkpoints_fast_task_before_slow_one_and_bounds_submissions(self):
         slow_released = Event()

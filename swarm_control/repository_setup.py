@@ -23,7 +23,7 @@ from pathlib import Path
 from .dashboard_catalog import REPO, SECRET
 from .dependencies import TASK_ID, validate_task_resources
 from .modal_worker import acceptance_commands, acceptance_files, valid_path
-from .pilot_budget import MAX_TASKS
+from .pilot_budget import MAX_TASKS, MODEL_RE
 
 MAX_BYTES = 1024 * 1024
 MAX_TASK_BYTES = 256 * 1024
@@ -632,7 +632,7 @@ class RepositorySetup:
             _require(isinstance(updates, dict) and updates and not set(updates) - {"runtime", "budget"},
                      "invalid_profile_update", "Only reviewed runtime identity and budget fields can be updated.")
             runtime_names = {"worker_app", "gateway_app", "gateway_ledger", "openai_secret", "environment"}
-            allowed = {"runtime": runtime_names | {"gateway_concurrency", "source_transport"},
+            allowed = {"runtime": runtime_names | {"gateway_concurrency", "source_transport", "model"},
                        "budget": {"live_enabled", "max_live_agents", "model_limit_cents", "infra_limit_cents"}}
             for section, settings in updates.items():
                 _require(isinstance(settings, dict) and not set(settings) - allowed[section],
@@ -640,6 +640,8 @@ class RepositorySetup:
                 for key, setting in settings.items():
                     if key in runtime_names:
                         valid = isinstance(setting, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", setting) and not SECRET.search(setting)
+                    elif key == "model":
+                        valid = isinstance(setting, str) and MODEL_RE.fullmatch(setting) and not SECRET.search(setting)
                     elif key == "source_transport":
                         valid = isinstance(setting, str) and setting in {"github", "bundle"}
                     elif key == "live_enabled":

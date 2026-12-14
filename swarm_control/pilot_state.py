@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -201,24 +202,74 @@ def verify_github_tasks(tasks, root, base_sha, *, repository, tasks_dir=None, qu
             break
     else:
         raise ValueError("open PR pagination limit exceeded")
+    for task in tasks:
+        if any(f"[{task['id']}]" in pr.get("title", "") for pr in open_prs):
+            raise ValueError(f"{task['id']} already has an open PR")
+
+    def fetch_safe(path):
+        try:
+            return ("ok", query(path))
+        except Exception as exc:  # noqa: BLE001 - preserve exact query exception for deterministic re-raise
+            return ("err", exc)
+
+    if len(tasks) > 1:
+        with ThreadPoolExecutor(max_workers=min(16, len(tasks))) as pool:
+            fetched_issues = dict(zip(
+                (task["id"] for task in tasks),
+                pool.map(fetch_safe, (f"repos/{repository}/issues/{task['issue']}" for task in tasks)),
+                strict=True,
+            ))
+    else:
+        fetched_issues = {
+            task["id"]: fetch_safe(f"repos/{repository}/issues/{task['issue']}")
+            for task in tasks
+        }
+
+    dependency_metadata = {}
+    unique_pr_numbers = []
+    seen_prs = set()
+    for task in tasks:
+        number = task["issue"]
+        kind, value = fetched_issues[task["id"]]
+        if kind == "err":
+            raise value
+        issue = value
+        if issue.get("state") != "open" or "pull_request" in issue:
+            raise ValueError(f"{task['id']}: issue #{number} is not open work")
+        for dependency in task.get("dependsOn", []):
+            if dependency not in dependency_metadata:
+                metadata = json.loads((tasks_dir / f"{dependency}.json").read_text())
+                pr_number = metadata.get("pullRequest")
+                if not isinstance(pr_number, int) or isinstance(pr_number, bool):
+                    raise ValueError(f"{task['id']}: {dependency} has no integration PR")
+                dependency_metadata[dependency] = pr_number
+                if pr_number not in seen_prs:
+                    seen_prs.add(pr_number)
+                    unique_pr_numbers.append(pr_number)
+
+    if len(unique_pr_numbers) > 1:
+        with ThreadPoolExecutor(max_workers=min(16, len(unique_pr_numbers))) as pool:
+            fetched_prs = dict(zip(
+                unique_pr_numbers,
+                pool.map(fetch_safe, (f"repos/{repository}/pulls/{pr_number}" for pr_number in unique_pr_numbers)),
+                strict=True,
+            ))
+    else:
+        fetched_prs = {
+            pr_number: fetch_safe(f"repos/{repository}/pulls/{pr_number}")
+            for pr_number in unique_pr_numbers
+        }
+
     dependency_prs = {}
     ancestor_commits = set()
     for task in tasks:
-        number = task["issue"]
-        issue = query(f"repos/{repository}/issues/{number}")
-        if issue.get("state") != "open" or "pull_request" in issue:
-            raise ValueError(f"{task['id']}: issue #{number} is not open work")
-        if any(f"[{task['id']}]" in pr.get("title", "") for pr in open_prs):
-            raise ValueError(f"{task['id']} already has an open PR")
         for dependency in task.get("dependsOn", []):
-            metadata = json.loads(
-                (tasks_dir / f"{dependency}.json").read_text()
-            )
-            pr_number = metadata.get("pullRequest")
-            if not isinstance(pr_number, int) or isinstance(pr_number, bool):
-                raise ValueError(f"{task['id']}: {dependency} has no integration PR")  # noqa: TRY004 - invalid metadata contract
+            pr_number = dependency_metadata[dependency]
             if pr_number not in dependency_prs:
-                dependency_prs[pr_number] = query(f"repos/{repository}/pulls/{pr_number}")
+                kind, value = fetched_prs[pr_number]
+                if kind == "err":
+                    raise value
+                dependency_prs[pr_number] = value
             pr = dependency_prs[pr_number]
             commit = pr.get("merge_commit_sha")
             if not pr.get("merged") or not isinstance(commit, str):

@@ -164,7 +164,29 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(call.kwargs["env"]["SWARM_GATEWAY_APP"], "existing-gateway")
         self.assertEqual(call.kwargs["env"]["SWARM_GATEWAY_LEDGER"], "existing-budget")
         self.assertEqual(call.kwargs["env"]["SWARM_GATEWAY_CONCURRENCY"], "100")
+        self.assertEqual(call.kwargs["env"]["SWARM_MODEL"], "gpt-6.1-sol")
         self.assertEqual(call.kwargs["env"]["SWARM_OPENAI_SECRET"], "existing-secret")
+
+    def test_runtime_model_is_configurable_and_propagated_to_deployment(self):
+        project = make_project(self.root)
+        self.assertEqual(project.model, "gpt-6.1-sol")
+        original = project.path.read_text()
+        project.path.write_text(original.replace("[budget]", '[runtime]\nmodel = "gpt-5.4"\n[budget]').replace(
+            "live_enabled = false", "live_enabled = true"
+        ))
+        configured = load_project(project.path)
+        self.assertEqual(configured.model, "gpt-5.4")
+        from swarm_control import deployment
+        with (patch("sys.argv", ["deploy-gateway", "--project", str(configured.path)]),
+              patch.object(deployment, "load_project", return_value=configured),
+              patch.object(type(configured), "verify_origin"),
+              patch.object(deployment.subprocess, "run") as run):
+            deployment.main()
+        self.assertEqual(run.call_args.kwargs["env"]["SWARM_MODEL"], "gpt-5.4")
+        for bad in ("gpt 5", "sk-" + "x" * 32, 123):
+            project.path.write_text(original.replace("[budget]", f"[runtime]\nmodel = {json.dumps(bad)}\n[budget]"))
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "runtime.model"):
+                load_project(project.path)
 
     def test_disabled_migration_profile_cannot_start_workers_or_probes(self):
         project = make_project(self.root)

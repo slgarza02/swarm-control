@@ -66,8 +66,8 @@ def gateway_origin(value):
     return value.rstrip("/"), parsed.hostname
 
 
-def probe_command(gateway_url):
-    command = codex_command(MODEL, gateway_url)
+def probe_command(gateway_url, model=MODEL):
+    command = codex_command(model, gateway_url)
     command[command.index("--cd") + 1] = "/tmp/probe"
     command[command.index("--output-last-message") + 1] = "/artifacts/last-message.txt"
     return command
@@ -157,7 +157,7 @@ def run_probe(gateway_url, project, environment=None):
             "task_id": TASK_ID,
             "status": "starting",
             "started_at": now(),
-            "model": MODEL,
+            "model": project.model,
             "model_allowance_usd": MODEL_CENTS / 100,
             "infrastructure_allowance_usd": INFRA_CENTS / 100,
             "evidence_directory": str(directory),
@@ -191,10 +191,10 @@ def run_probe(gateway_url, project, environment=None):
             write_json(directory / "budget-start.json", admission)
             image = (
                 modal.Image.from_registry(
-                    "node:24.6.0-bookworm-slim", add_python="3.12"
+                    project.image, add_python="3.12"
                 )
                 .apt_install("git", "ripgrep", "ca-certificates")
-                .run_commands("npm install --global npm@11.16.0 @openai/codex@0.166.0")
+                .run_commands(*project.setup_commands)
                 .add_local_file(
                     Path(__file__).with_name("modal_worker.py"),
                     "/opt/swarm/modal_worker.py",
@@ -222,7 +222,7 @@ def run_probe(gateway_url, project, environment=None):
             worker_secret = modal.Secret.from_dict({"CODEX_API_KEY": token})
             token = None
             process = sandbox.exec(
-                *probe_command(gateway_url), secrets=[worker_secret], timeout=180
+                *probe_command(gateway_url, project.model), secrets=[worker_secret], timeout=180
             )
             process.stdin.write(PROMPT)
             process.stdin.write_eof()

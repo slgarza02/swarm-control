@@ -224,6 +224,11 @@ def verify_gateway_capacity(admission, workers, project=None):
             "deployed gateway capacity is missing or insufficient for this synchronized cohort; "
             "redeploy the configured gateway before another explicitly budgeted attempt"
         )
+    if project is not None and "model" in admission and admission["model"] != project.model:
+        raise ValueError(
+            "deployed gateway model differs from the reviewed profile; "
+            "redeploy before another explicitly budgeted attempt"
+        )
     if project is not None and project.gateway_tokens_per_minute is not None:
         expected = {"provider_rate_tpm": project.gateway_tokens_per_minute,
                     "provider_rate_rpm": project.gateway_requests_per_minute,
@@ -1057,8 +1062,8 @@ def main():
                 "run requires --model-budget within the local admission policy; "
                 "provider spending and account credit are separate"
             )
-        if args.model != "gpt-6.1-sol":
-            parser.error("the priced pilot supports only gpt-6.1-sol")
+        if args.model != project.model:
+            parser.error(f"this project profile is configured for model {project.model}")
         parsed = urlparse(args.gateway_url or "")
         if (
             parsed.scheme != "https"
@@ -1224,8 +1229,7 @@ def main():
                 write_json(batch / "budget-start.json", admission)
                 if gateway_window_reason:
                     gateway_deadline = rollout_gateway_deadline(admission, requested_at, gateway_ttl)
-                if args.synchronized or project.gateway_tokens_per_minute is not None:
-                    verify_gateway_capacity(admission, planned_peak, project)
+                verify_gateway_capacity(admission, planned_peak, project)
             barrier = (
                 Barrier(len(tasks))
                 if args.synchronized and args.command == "run"
